@@ -1,0 +1,98 @@
+name: Build and Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Create or update GitHub Release for CMakeLists.txt version"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    container:
+      image: archlinux:base-devel
+    permissions:
+      contents: write
+    steps:
+      - name: Install Arch build and runtime dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            git cmake ninja python pkgconf github-cli \
+            alsa-lib freetype2 fontconfig \
+            libx11 libxext libxinerama libxrandr libxcursor
+
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Configure and build Release binary
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel "$(nproc)"
+
+      - name: Run hosted self-test suite
+        run: |
+          ./scripts/test.sh
+
+      - name: Build Arch/CachyOS package
+        run: |
+          useradd -m builder
+          chown -R builder:builder .
+          su - builder -c "cd '$PWD/packaging' && makepkg -f --noconfirm"
+
+      - name: Prepare and verify release artifacts
+        id: release
+        run: |
+          version=$(sed -nE 's/^project\(MiniDAW VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt | head -n1)
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          rel_dir="releases/${version}"
+          mkdir -p "$rel_dir"
+          cp "packaging/minidaw-playlist-${version}-1-x86_64.pkg.tar.zst" "$rel_dir/"
+          (cd "$rel_dir" && sha256sum "minidaw-playlist-${version}-1-x86_64.pkg.tar.zst" > SHA256SUMS && sha256sum -c SHA256SUMS)
+          {
+            echo "pkgname = minidaw-playlist"
+            echo "pkgver = ${version}-1"
+            echo "arch = x86_64"
+            LC_ALL=C readelf -n packaging/pkg/minidaw-playlist/usr/bin/MiniDAW | grep -E "x86 ISA needed:" || true
+            ldd packaging/pkg/minidaw-playlist/usr/bin/MiniDAW
+          } > "${rel_dir}/VERIFICATION.txt"
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: minidaw-playlist-${{ steps.release.outputs.version }}
+          path: |
+            releases/${{ steps.release.outputs.version }}/minidaw-playlist-${{ steps.release.outputs.version }}-1-x86_64.pkg.tar.zst
+            releases/${{ steps.release.outputs.version }}/SHA256SUMS
+            releases/${{ steps.release.outputs.version }}/VERIFICATION.txt
+
+      - name: Publish GitHub Release
+        if: ${{ inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REL_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          tag="v${REL_VERSION}"
+          rel_dir="releases/${REL_VERSION}"
+          pkg="${rel_dir}/minidaw-playlist-${REL_VERSION}-1-x86_64.pkg.tar.zst"
+          sums="${rel_dir}/SHA256SUMS"
+          verify="${rel_dir}/VERIFICATION.txt"
+          notes="${rel_dir}/INSTALL.md"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$pkg" "$sums" "$verify" --clobber
+          elif [[ -f "$notes" ]]; then
+            gh release create "$tag" "$pkg" "$sums" "$verify" \
+              --title "MiniDAW ${REL_VERSION}" \
+              --notes-file "$notes"
+          else
+            gh release create "$tag" "$pkg" "$sums" "$verify" \
+              --title "MiniDAW ${REL_VERSION}" \
+              --generate-notes
+          fi
