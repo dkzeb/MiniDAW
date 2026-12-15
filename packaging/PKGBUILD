@@ -28,6 +28,7 @@ package() {
         return 1
     fi
     DESTDIR="$pkgdir" cmake --install "$startdir/../build" --prefix /usr
+    install -Dm755 "$startdir/../scripts/update-minidaw.sh" "$pkgdir/usr/bin/minidaw-update"
     for document in PLAN USAGE VALIDATION BACKLOG; do
         install -Dm644 "$startdir/../docs/$document.md" "$pkgdir/usr/share/doc/minidaw/$document.md"
     done
