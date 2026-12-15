@@ -1,0 +1,38 @@
+# Local checkout recipe. Run scripts/bootstrap.sh first, then cd packaging && makepkg.
+pkgname=minidaw-playlist
+pkgver=0.3.3
+pkgrel=1
+pkgdesc='MiniDAW Playlist - native audio, MIDI and automation workstation (alpha)'
+conflicts=('minidaw')
+provides=('minidaw')
+arch=('x86_64')
+license=('LicenseRef-MiniDAW-Unspecified')
+depends=('alsa-lib' 'freetype2' 'fontconfig' 'libx11' 'libxext' 'libxinerama' 'libxrandr' 'libxcursor' 'glibc' 'gcc-libs')
+makedepends=('cmake' 'ninja' 'git' 'python')
+optdepends=('pipewire-jack: PipeWire through JACK' 'jack: JACK audio backend')
+options=('!lto')
+source=()
+sha256sums=()
+
+build() {
+    cmake -S "$startdir/.." -B "$startdir/../build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          -DMINIDAW_STARTUP_DIR="${MINIDAW_STARTUP_DIR:-}"
+    cmake --build "$startdir/../build" --parallel 2
+}
+
+package() {
+    local elf_notes
+    elf_notes=$(LC_ALL=C readelf -n "$startdir/../build/MiniDAW_artefacts/Release/MiniDAW")
+    if [[ $elf_notes =~ x86\ ISA\ needed:[^$'\n']*x86-64-v[234] ]]; then
+        printf '%s\n' 'Refusing to package a binary that requires a newer x86 ISA. Use baseline glibc startup objects or build on generic Arch.' >&2
+        return 1
+    fi
+    DESTDIR="$pkgdir" cmake --install "$startdir/../build" --prefix /usr
+    for document in PLAN USAGE VALIDATION BACKLOG; do
+        install -Dm644 "$startdir/../docs/$document.md" "$pkgdir/usr/share/doc/minidaw/$document.md"
+    done
+    install -Dm644 "$startdir/../README.md" "$pkgdir/usr/share/doc/minidaw/README.md"
+    install -Dm644 "$startdir/../dependencies.lock" "$pkgdir/usr/share/doc/minidaw/dependencies.lock"
+    install -Dm644 "$startdir/../third_party/tracktion_engine/LICENSE.md" "$pkgdir/usr/share/licenses/minidaw/Tracktion-LICENSE.md"
+    install -Dm644 "$startdir/../third_party/tracktion_engine/modules/juce/LICENSE.md" "$pkgdir/usr/share/licenses/minidaw/JUCE-LICENSE.md"
+}

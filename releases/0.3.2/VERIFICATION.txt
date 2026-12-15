@@ -1,0 +1,23 @@
+pkgname = minidaw-playlist
+pkgver = 0.3.2-1
+arch = x86_64
+      Properties: x86 ISA needed: x86-64-baseline
+	linux-vdso.so.1 (0x00007f9bbf410000)
+	libatomic.so.1 => /usr/lib/libatomic.so.1 (0x00007f9bbf3c3000)
+	libasound.so.2 => /usr/lib/libasound.so.2 (0x00007f9bbf2a2000)
+	libfontconfig.so.1 => /usr/lib/libfontconfig.so.1 (0x00007f9bbd778000)
+	libfreetype.so.6 => /usr/lib/libfreetype.so.6 (0x00007f9bbd648000)
+	libstdc++.so.6 => /usr/lib/libstdc++.so.6 (0x00007f9bbd200000)
+	libm.so.6 => /usr/lib/libm.so.6 (0x00007f9bbd540000)
+	libgcc_s.so.1 => /usr/lib/libgcc_s.so.1 (0x00007f9bbd1ca000)
+	libc.so.6 => /usr/lib/libc.so.6 (0x00007f9bbce00000)
+	/lib64/ld-linux-x86-64.so.2 => /usr/lib64/ld-linux-x86-64.so.2 (0x00007f9bbf412000)
+	libexpat.so.1 => /usr/lib/libexpat.so.1 (0x00007f9bbd190000)
+	libz.so.1 => /usr/lib/libz.so.1 (0x00007f9bbd158000)
+	libbz2.so.1.0 => /usr/lib/libbz2.so.1.0 (0x00007f9bbf28b000)
+	libpng16.so.16 => /usr/lib/libpng16.so.16 (0x00007f9bbd103000)
+	libbrotlidec.so.1 => /usr/lib/libbrotlidec.so.1 (0x00007f9bbf27b000)
+	libbrotlicommon.so.1 => /usr/lib/libbrotlicommon.so.1 (0x00007f9bbd0e0000)
+Factory WAV files: 10
+Factory presets: 3
+Packaged executable: 61 PASS, 0 FAIL

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#22313a"/>
+      <stop offset="100%" stop-color="#141d23"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="116" height="116" rx="24" fill="url(#bg)" stroke="#384d5b" stroke-width="3"/>
+  <!-- Grid lines -->
+  <line x1="46" y1="18" x2="46" y2="110" stroke="#2c3e4a" stroke-width="2"/>
+  <line x1="86" y1="18" x2="86" y2="110" stroke="#2c3e4a" stroke-width="2"/>
+  <!-- Lane 1: Audio clip -->
+  <rect x="20" y="24" width="62" height="22" rx="5" fill="#277d68" fill-opacity="0.30" stroke="#4ec9a8" stroke-width="2.5"/>
+  <path d="M27 35 L33 29 L39 41 L45 27 L51 42 L57 31 L63 39 L69 33 L75 35" fill="none" stroke="#4ec9a8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Lane 2: MIDI clip -->
+  <rect x="46" y="53" width="62" height="22" rx="5" fill="#599ad5" fill-opacity="0.28" stroke="#599ad5" stroke-width="2.5"/>
+  <rect x="53" y="65" width="10" height="4" rx="1.5" fill="#89c4f4"/>
+  <rect x="67" y="59" width="12" height="4" rx="1.5" fill="#89c4f4"/>
+  <rect x="83" y="62" width="16" height="4" rx="1.5" fill="#89c4f4"/>
+  <!-- Lane 3: Automation clip -->
+  <rect x="20" y="82" width="88" height="22" rx="5" fill="#dbaa70" fill-opacity="0.22" stroke="#dbaa70" stroke-width="2.5"/>
+  <path d="M27 98 C45 98, 52 87, 72 89 C86 90, 92 86, 101 87" fill="none" stroke="#dbaa70" stroke-width="2.5" stroke-linecap="round"/>
+  <circle cx="27" cy="98" r="2.8" fill="#fff2de"/>
+  <circle cx="72" cy="89" r="2.8" fill="#fff2de"/>
+  <circle cx="101" cy="87" r="2.8" fill="#fff2de"/>
+</svg>
