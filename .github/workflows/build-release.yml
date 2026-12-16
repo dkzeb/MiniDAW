@@ -79,6 +79,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REL_VERSION: ${{ steps.release.outputs.version }}
         run: |
+          git config --global --add safe.directory "$PWD"
           tag="v${REL_VERSION}"
           rel_dir="releases/${REL_VERSION}"
           pkg="${rel_dir}/minidaw-${REL_VERSION}-1-x86_64.pkg.tar.zst"
