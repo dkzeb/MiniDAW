@@ -96,3 +96,76 @@ jobs:
               --title "MiniDAW ${REL_VERSION}" \
               --generate-notes
           fi
+
+  build-windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Configure and build Windows Release
+        shell: pwsh
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release --parallel $env:NUMBER_OF_PROCESSORS
+          cmake --install build --config Release --prefix dist
+
+      - name: Run hosted self-test suite
+        shell: pwsh
+        run: |
+          $testDir = Join-Path $env:RUNNER_TEMP "minidaw-win-test"
+          New-Item -ItemType Directory -Force -Path $testDir | Out-Null
+          & .\dist\bin\MiniDAW.exe --self-test $testDir
+
+      - name: Package Windows zip
+        id: win_release
+        shell: pwsh
+        run: |
+          $cmakeText = Get-Content CMakeLists.txt -Raw
+          if ($cmakeText -match 'project\(MiniDAW VERSION ([0-9]+\.[0-9]+\.[0-9]+)') {
+            $ver = $matches[1]
+          } else {
+            throw "Could not parse MiniDAW version from CMakeLists.txt"
+          }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          $outDir = "releases\$ver"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $zipName = "MiniDAW-$ver-windows-x64.zip"
+          $zipPath = Join-Path $outDir $zipName
+          Compress-Archive -Path .\dist\* -DestinationPath $zipPath -Force
+          $hash = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLower()
+          "$hash  $zipName" | Out-File -FilePath (Join-Path $outDir "SHA256SUMS.windows.txt") -Encoding ascii
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: minidaw-${{ steps.win_release.outputs.version }}-windows-x64
+          path: |
+            releases/${{ steps.win_release.outputs.version }}/MiniDAW-${{ steps.win_release.outputs.version }}-windows-x64.zip
+            releases/${{ steps.win_release.outputs.version }}/SHA256SUMS.windows.txt
+
+      - name: Upload Windows asset to GitHub Release
+        if: ${{ inputs.publish_release }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REL_VERSION: ${{ steps.win_release.outputs.version }}
+        run: |
+          $tag = "v$env:REL_VERSION"
+          $zip = "releases/$env:REL_VERSION/MiniDAW-$env:REL_VERSION-windows-x64.zip"
+          $sums = "releases/$env:REL_VERSION/SHA256SUMS.windows.txt"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $zip $sums --clobber
+          } else {
+            gh release create $tag $zip $sums --title "MiniDAW $env:REL_VERSION" --generate-notes
+          }
