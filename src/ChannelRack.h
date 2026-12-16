@@ -90,7 +90,7 @@ public:
         te::SamplerPlugin* nextSampler = findActiveSampler();
         te::MidiClip* nextClip = findActivePatternClip(nextSampler);
 
-        if (sampler != nextSampler || clip.get() != nextClip) {
+        if (sampler.get() != nextSampler || clip.get() != nextClip) {
             detachListeners();
             sampler = nextSampler;
             clip = nextClip;
@@ -106,6 +106,12 @@ public:
             }
         }
         refreshPatternBox();
+        if (sampler) {
+            int maxScroll = juce::jmax(0, sampler->getNumSounds() * rowH - (gridArea().getHeight() - 12));
+            scrollY = juce::jlimit(0, maxScroll, scrollY);
+        } else {
+            scrollY = 0;
+        }
         updateTimerState();
         repaint();
     }
@@ -129,9 +135,12 @@ public:
         const int rows = sampler->getNumSounds();
         const int playStep = currentPlayStep();
 
+        g.saveState();
+        g.reduceClipRegion(area.reduced(2));
+
         for (int row = 0; row < rows; ++row) {
             auto r = rowBounds(row, area);
-            if (r.getBottom() > area.getBottom()) break;
+            if (r.getBottom() < area.getY() || r.getY() > area.getBottom()) continue;
 
             // Left channel strip
             auto strip = r.removeFromLeft(labelWidth);
@@ -200,6 +209,7 @@ public:
                 g.drawRoundedRectangle(pad.toFloat(), 4.0f, isPlay ? 1.6f : 1.0f);
             }
         }
+        g.restoreState();
     }
 
     void resized() override {
@@ -236,6 +246,8 @@ public:
             if (removeButtonRect(row, area).contains(e.getPosition())) {
                 s.edit->getUndoManager().beginNewTransaction("Remove channel sample");
                 sampler->removeSound(row);
+                if (row < (int)savedGainDb.size())
+                    savedGainDb.erase(savedGainDb.begin() + row);
                 repaint();
                 if (changed) changed();
                 return;
@@ -285,9 +297,16 @@ public:
         dragRow = -1; dragStep = -1; dragGainRow = -1;
     }
 
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override {
+        if (!sampler || !gridArea().contains(e.getPosition())) return;
+        int maxScroll = juce::jmax(0, sampler->getNumSounds() * rowH - (gridArea().getHeight() - 12));
+        scrollY = juce::jlimit(0, maxScroll, scrollY - juce::roundToInt(w.deltaY * 40.0f));
+        repaint();
+    }
+
 private:
     Session& s;
-    te::SamplerPlugin* sampler = nullptr;
+    juce::ReferenceCountedObjectPtr<te::SamplerPlugin> sampler;
     te::MidiClip::Ptr clip;
     juce::TextButton newPatternBtn {"+ New"}, clonePatternBtn {"Clone"}, addSampleBtn {"+ Add sample"},
                      clearBtn {"Clear"}, pianoBtn {"Piano roll"};
@@ -297,6 +316,7 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     bool syncingUI = false;
     int numSteps = 16;
+    int scrollY = 0;
     int dragRow = -1, dragStep = -1, dragGainRow = -1, dragStartVel = 100;
     float dragStartY = 0.0f;
     std::vector<float> savedGainDb;
@@ -309,7 +329,7 @@ private:
     }
 
     juce::Rectangle<int> rowBounds(int row, juce::Rectangle<int> area) const {
-        return {area.getX() + 4, area.getY() + 6 + row * rowH, area.getWidth() - 8, rowH - 2};
+        return {area.getX() + 4, area.getY() + 6 + row * rowH - scrollY, area.getWidth() - 8, rowH - 2};
     }
 
     juce::Rectangle<int> muteButtonRect(int row, juce::Rectangle<int> area) const {
@@ -385,9 +405,10 @@ private:
     void applySwingToClip() {
         if (!clip) return;
         auto* um = &s.edit->getUndoManager();
+        auto notes = clip->getSequence().getNotes();
         for (int step = 1; step < numSteps; step += 2) {
             double newBeat = stepBeatPosition(step);
-            for (auto* n : clip->getSequence().getNotes()) {
+            for (auto* n : notes) {
                 if (std::abs(n->getStartBeat().inBeats() - step * 0.25) < 0.11)
                     n->setStartAndLength(te::BeatPosition::fromBeats(newBeat), n->getLengthBeats(), um);
             }
@@ -532,7 +553,7 @@ private:
         if (!sampler) return;
         chooser = std::make_unique<juce::FileChooser>("Load drum/channel sample", factorySoundsFolder(), "*.wav;*.flac;*.aif;*.ogg");
         auto state = s.edit->state;
-        te::SamplerPlugin* targetSampler = sampler;
+        juce::ReferenceCountedObjectPtr<te::SamplerPlugin> targetSampler = sampler;
         chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
             [safe = juce::Component::SafePointer<ChannelRack>(this), targetSampler, replaceIndex, state](const juce::FileChooser& fc) {
                 if (!safe || fc.getResult() == juce::File() || safe->s.edit->state != state || !targetSampler) return;

@@ -240,7 +240,10 @@ public:
         if (s.edit->getTransport().isPlaying()) {
             auto pos = s.edit->getTransport().getPosition();
             if (pos >= clip->getPosition().getStart() && pos <= clip->getPosition().getEnd()) {
-                double rel = (pos - clip->getPosition().getStart()).inSeconds() + clip->getPosition().getOffset().inSeconds();
+                double rel = (pos - clip->getPosition().getStart()).inSeconds() * clip->getSpeedRatio()
+                           + clip->getPosition().getOffset().inSeconds();
+                if (clip->getWarpTime())
+                    rel = wm.sourceTimeToWarpTime(te::TimePosition::fromSeconds(rel)).inSeconds();
                 int px = timeToX(rel, area);
                 g.setColour(juce::Colours::white.withAlpha(0.9f));
                 g.drawVerticalLine(px, (float)area.getY(), (float)area.getBottom());
