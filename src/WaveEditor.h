@@ -6,7 +6,8 @@
 class WaveEditor : public juce::Component,
                    private juce::ChangeListener,
                    private juce::ValueTree::Listener,
-                   private juce::AsyncUpdater {
+                   private juce::AsyncUpdater,
+                   private juce::Timer {
 public:
     WaveEditor(Session& session, te::WaveAudioClip& audioClip)
         : s(session), clip(&audioClip) {
@@ -102,12 +103,33 @@ public:
         };
         addAndMakeVisible(resetBtn);
 
+        playBtn.onClick = [this] {
+            if (!clip) return;
+            auto& t = s.edit->getTransport();
+            if (t.isPlaying()) {
+                t.stop(false, false);
+            } else {
+                t.setPosition(clip->getPosition().getStart());
+                t.play(false);
+            }
+            updateTimerState();
+            repaint();
+        };
+        addAndMakeVisible(playBtn);
+
+        zoomInBtn.onClick  = [this] { setZoom(zoom * 1.5); };
+        zoomOutBtn.onClick = [this] { setZoom(zoom / 1.5); };
+        addAndMakeVisible(zoomInBtn);
+        addAndMakeVisible(zoomOutBtn);
+
         setWantsKeyboardFocus(true);
         setSize(960, 420);
         syncControls();
+        updateTimerState();
     }
 
     ~WaveEditor() override {
+        stopTimer();
         cancelPendingUpdate();
         if (clip) clip->state.removeListener(this);
         if (thumbnail) thumbnail->removeChangeListener(this);
@@ -132,15 +154,19 @@ public:
         g.setColour(juce::Colour(0xff2e3b43));
         g.drawHorizontalLine(rulerArea.getBottom(), (float)rulerArea.getX(), (float)rulerArea.getRight());
 
-        double span = viewDuration();
-        double step = span > 20.0 ? 2.0 : (span > 8.0 ? 1.0 : 0.5);
-        for (double t = 0.0; t <= span + 1e-4; t += step) {
+        double span = visibleDuration();
+        double startT = viewStart;
+        double endT = startT + span;
+        double step = span > 20.0 ? 2.0 : (span > 8.0 ? 1.0 : (span > 2.5 ? 0.5 : 0.25));
+        double firstTick = std::floor(startT / step) * step;
+        for (double t = firstTick; t <= endT + 1e-4; t += step) {
+            if (t < startT - 1e-4) continue;
             int x = timeToX(t, area);
             g.setColour(juce::Colour(0xff243038));
             g.drawVerticalLine(x, (float)area.getY(), (float)area.getBottom());
             g.setColour(juce::Colour(0xff8fa3ab));
             g.setFont(juce::FontOptions(11.0f));
-            g.drawText(juce::String(t, step < 1.0 ? 1 : 0) + "s", x + 3, rulerArea.getY() + 4, 42, 16,
+            g.drawText(juce::String(t, step < 1.0 ? (step < 0.5 ? 2 : 1) : 0) + "s", x + 3, rulerArea.getY() + 4, 46, 16,
                        juce::Justification::left, false);
         }
 
@@ -152,9 +178,12 @@ public:
             const double srcLen = juce::jmax(0.01, wm.getSourceLength().inSeconds());
             g.setColour(juce::Colour(0xff2bd5ad).withAlpha(0.78f));
             if (!clip->getWarpTime() || wm.getMarkers().size() < 2) {
+                const double clipDur = srcLen / juce::jmax(0.05, clip->getSpeedRatio());
+                int leftX = timeToX(0.0, area);
+                int rightX = timeToX(clipDur, area);
                 auto wfRect = area;
-                int rightX = timeToX(srcLen / juce::jmax(0.05, clip->getSpeedRatio()), area);
-                wfRect.setRight(juce::jlimit(area.getX() + 1, area.getRight(), rightX));
+                wfRect.setX(leftX);
+                wfRect.setWidth(juce::jmax(1, rightX - leftX));
                 thumbnail->drawChannels(g, wfRect, 0.0, srcLen, 1.0f);
             } else {
                 // Draw warped segments piece-by-piece so markers visually stretch the waveform
@@ -206,6 +235,17 @@ public:
                              (float)mx, (float)area.getY() + 10.0f);
             g.fillPath(flag);
         }
+
+        // Live playhead inside clip
+        if (s.edit->getTransport().isPlaying()) {
+            auto pos = s.edit->getTransport().getPosition();
+            if (pos >= clip->getPosition().getStart() && pos <= clip->getPosition().getEnd()) {
+                double rel = (pos - clip->getPosition().getStart()).inSeconds() + clip->getPosition().getOffset().inSeconds();
+                int px = timeToX(rel, area);
+                g.setColour(juce::Colours::white.withAlpha(0.9f));
+                g.drawVerticalLine(px, (float)area.getY(), (float)area.getBottom());
+            }
+        }
         g.restoreState();
 
         // Hint footer
@@ -221,15 +261,31 @@ public:
         auto r = getLocalBounds().reduced(10);
         auto bar = r.removeFromTop(30);
         int x = bar.getX();
-        modeLabel.setBounds(x, bar.getY() + 3, 52, 24); x += 56;
-        modeBox.setBounds(x, bar.getY() + 2, 165, 26); x += 173;
-        warpBtn.setBounds(x, bar.getY() + 2, 66, 26); x += 72;
-        pitchLabel.setBounds(x, bar.getY() + 3, 40, 24); x += 42;
-        pitchSlider.setBounds(x, bar.getY() + 2, 160, 26); x += 168;
+        playBtn.setBounds(x, bar.getY() + 2, 54, 26); x += 58;
+        modeLabel.setBounds(x, bar.getY() + 3, 46, 24); x += 48;
+        modeBox.setBounds(x, bar.getY() + 2, 152, 26); x += 158;
+        warpBtn.setBounds(x, bar.getY() + 2, 60, 26); x += 64;
+        pitchLabel.setBounds(x, bar.getY() + 3, 36, 24); x += 38;
+        pitchSlider.setBounds(x, bar.getY() + 2, 140, 26);
 
-        resetBtn.setBounds(bar.getRight() - 62, bar.getY() + 2, 62, 26);
-        clearBtn.setBounds(resetBtn.getX() - 96, bar.getY() + 2, 90, 26);
-        transientBtn.setBounds(clearBtn.getX() - 116, bar.getY() + 2, 110, 26);
+        resetBtn.setBounds(bar.getRight() - 56, bar.getY() + 2, 56, 26);
+        clearBtn.setBounds(resetBtn.getX() - 90, bar.getY() + 2, 86, 26);
+        transientBtn.setBounds(clearBtn.getX() - 106, bar.getY() + 2, 102, 26);
+        zoomInBtn.setBounds(transientBtn.getX() - 28, bar.getY() + 2, 24, 26);
+        zoomOutBtn.setBounds(zoomInBtn.getX() - 26, bar.getY() + 2, 24, 26);
+    }
+
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override {
+        auto area = waveBounds();
+        if (!area.contains(e.getPosition())) return;
+        if (w.deltaY != 0.0f && !e.mods.isShiftDown() && std::abs(w.deltaX) < 0.01f) {
+            double anchor = xToTime(e.position.x, area);
+            setZoom(zoom * std::pow(1.25, w.deltaY * 2.0), anchor, e.position.x, area);
+        } else {
+            double delta = (w.deltaX != 0.0f ? -w.deltaX : -w.deltaY) * visibleDuration() * 0.15;
+            viewStart = juce::jlimit(0.0, juce::jmax(0.0, totalDuration() - visibleDuration()), viewStart + delta);
+            repaint();
+        }
     }
 
     void mouseMove(const juce::MouseEvent& e) override {
@@ -326,9 +382,11 @@ private:
     juce::ComboBox modeBox;
     juce::ToggleButton warpBtn {"Warp"};
     juce::Slider pitchSlider;
-    juce::TextButton transientBtn {"Auto transients"}, clearBtn {"Clear markers"}, resetBtn {"Reset"};
+    juce::TextButton playBtn {"Play"}, transientBtn {"Auto transients"}, clearBtn {"Clear markers"}, resetBtn {"Reset"},
+                     zoomInBtn {"+"}, zoomOutBtn {"-"};
 
     bool syncing = false;
+    double zoom = 1.0, viewStart = 0.0;
     int selectedMarker = -1;
     int hoveredMarker = -1;
     int draggingMarker = -1;
@@ -346,19 +404,54 @@ private:
         return r;
     }
 
-    double viewDuration() const {
+    double totalDuration() const {
         double srcLen = clip ? clip->getWarpTimeManager().getSourceLength().inSeconds() : 4.0;
         double warpEnd = (clip && clip->getWarpTime()) ? clip->getWarpTimeManager().getWarpedEnd().inSeconds() : srcLen;
         return juce::jmax(1.0, juce::jmax(srcLen, warpEnd) * 1.05);
     }
 
+    double visibleDuration() const {
+        return totalDuration() / juce::jmax(1.0, zoom);
+    }
+
+    void setZoom(double nextZoom, double anchorTime = -1.0, float anchorX = -1.0f, juce::Rectangle<int> area = {}) {
+        zoom = juce::jlimit(1.0, 32.0, nextZoom);
+        double vis = visibleDuration();
+        if (anchorTime >= 0.0 && area.getWidth() > 0) {
+            double norm = (double)(anchorX - area.getX()) / (double)area.getWidth();
+            viewStart = anchorTime - norm * vis;
+        }
+        viewStart = juce::jlimit(0.0, juce::jmax(0.0, totalDuration() - vis), viewStart);
+        repaint();
+    }
+
     int timeToX(double t, juce::Rectangle<int> area) const {
-        return area.getX() + juce::roundToInt((t / viewDuration()) * area.getWidth());
+        return area.getX() + juce::roundToInt(((t - viewStart) / visibleDuration()) * area.getWidth());
     }
 
     double xToTime(float x, juce::Rectangle<int> area) const {
-        return ((double)(x - area.getX()) / juce::jmax(1, area.getWidth())) * viewDuration();
+        return viewStart + ((double)(x - area.getX()) / juce::jmax(1, area.getWidth())) * visibleDuration();
     }
+
+    void updateTimerState() {
+        bool playing = isShowing() && s.edit->getTransport().isPlaying();
+        playBtn.setButtonText(playing ? "Stop" : "Play");
+        if (playing) {
+            if (!isTimerRunning()) startTimerHz(25);
+        } else {
+            stopTimer();
+        }
+    }
+
+    void timerCallback() override {
+        if (!s.edit->getTransport().isPlaying()) {
+            stopTimer();
+            playBtn.setButtonText("Play");
+        }
+        repaint();
+    }
+
+    void visibilityChanged() override { updateTimerState(); }
 
     int hitTestMarker(juce::Point<float> p) const {
         if (!clip) return -1;
