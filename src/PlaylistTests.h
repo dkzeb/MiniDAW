@@ -182,6 +182,27 @@ static bool runPlaylistTests(Session& s,const File& dir) {
         }
     }
     ok &= check(audible && !synced && !s.edit->getTransport().isPlaying(),"browser preview source renders audibly in its own edit");
+
+    const auto stretchModes=te::TimeStretcher::getPossibleModes(s.engine,true);
+    ok &= check(te::TimeStretcher::checkModeIsAvailable(te::TimeStretcher::rubberbandMelodic)==te::TimeStretcher::rubberbandMelodic
+                && te::TimeStretcher::checkModeIsAvailable(te::TimeStretcher::signalsmithDefault)==te::TimeStretcher::signalsmithDefault
+                && stretchModes.contains(te::TimeStretcher::getNameOfMode(te::TimeStretcher::rubberbandMelodic))
+                && stretchModes.contains(te::TimeStretcher::getNameOfMode(te::TimeStretcher::signalsmithDefault)),
+                "Rubber Band and Signalsmith Stretch modes are available");
+
+    bool stemOk=false;
+    if(auto* stemTrack=te::getAudioTracks(*s.edit).getFirst()) {
+        WavAudioFormat stemFmt;
+        te::Renderer::Parameters stemParams(*s.edit);
+        stemParams.tracksToDo=te::toBitSet(Array<te::Track*>{stemTrack});
+        stemParams.destFile=dir.getChildFile("stem-track-1.wav");
+        stemParams.audioFormat=&stemFmt;stemParams.sampleRateForAudio=48000;
+        stemParams.useMasterPlugins=false;stemParams.time={tp(0),tp(1.0)};
+        auto stemOut=te::Renderer::renderToFile("Stem render regression",stemParams);
+        stemOk=stemOut.existsAsFile() && stemOut.getSize()>1024;
+    }
+    ok &= check(stemOk,"per-track stem WAV render succeeds");
+
     // Leave a useful project to inspect: mixed media, automation and separate sources.
     return ok;
 }

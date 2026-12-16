@@ -19,8 +19,17 @@ set_property(SOURCE src/Main.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     MINIDAW_VERSION="${PROJECT_VERSION}" MINIDAW_BUILD_SOUNDS="${MINIDAW_FACTORY_DIR}")
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(RUBBERBAND REQUIRED IMPORTED_TARGET rubberband)
+set(MINIDAW_RUBBERBAND_INCLUDE "/usr/include/rubberband")
+if(RUBBERBAND_INCLUDE_DIRS)
+    list(GET RUBBERBAND_INCLUDE_DIRS 0 _rb_inc)
+    if(EXISTS "${_rb_inc}/rubberband/RubberBandStretcher.h")
+        set(MINIDAW_RUBBERBAND_INCLUDE "${_rb_inc}/rubberband")
+    elseif(EXISTS "${_rb_inc}/RubberBandStretcher.h")
+        set(MINIDAW_RUBBERBAND_INCLUDE "${_rb_inc}")
+    endif()
+endif()
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/stretch-include/rubberband")
-file(CREATE_LINK "/usr/include/rubberband" "${CMAKE_CURRENT_BINARY_DIR}/stretch-include/rubberband/rubberband" SYMBOLIC)
+file(CREATE_LINK "${MINIDAW_RUBBERBAND_INCLUDE}" "${CMAKE_CURRENT_BINARY_DIR}/stretch-include/rubberband/rubberband" SYMBOLIC)
 target_include_directories(MiniDAW PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}/stretch-include"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/signalsmith-stretch/include"
