@@ -25,7 +25,7 @@ jobs:
           pacman -Syu --noconfirm --needed \
             git cmake ninja python pkgconf github-cli \
             alsa-lib freetype2 fontconfig pipewire-jack rubberband \
-            libx11 libxext libxinerama libxrandr libxcursor
+            libx11 libxext libxinerama libxrandr libxcursor libxi
 
       - name: Checkout repository with submodules
         uses: actions/checkout@v4
