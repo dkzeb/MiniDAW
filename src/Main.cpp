@@ -5,6 +5,7 @@
 #include <ctime>
 #include "PowerInhibitor.h"
 #include "EqualiserEditor.h"
+#include "Updater.h"
 
 namespace te = tracktion;
 using namespace juce;
@@ -1040,6 +1041,7 @@ private:
     WavAudioFormat wavFormat;
     bool syncing=false, dirty=false, rendering=false, browserVisible=true, fullscreenMode=false;
     PowerInhibitor powerInhibitor;
+    Updater updater;
     Rectangle<int> savedWindowBounds;
     static constexpr int arrangementTop=10;
     Time lastAutosave=Time::getCurrentTime();
@@ -1235,6 +1237,8 @@ public:
         mixer.contextMenu=[this] {showTrackMenu();};
         syncInspector(); setSize(1160,760); startTimer(500);
         MessageManager::callAsync([safe=SafePointer<Workstation>(this)] {if(safe) safe->offerRecovery();});
+        if(initial==File())
+            Timer::callAfterDelay(1500,[safe=SafePointer<Workstation>(this)] {if(safe) safe->checkForUpdates(false);});
     }
     ~Workstation() override {
         powerInhibitor.setActive(false);
@@ -1553,6 +1557,7 @@ private:
             }
             if(id==1306) {safe->openWave();return;}
             if(id==1307) {safe->exportStemsDialog();return;}
+            if(id==1308) {safe->checkForUpdates(true);return;}
             if(id>=1400 && id<1420) {
                 if(auto* ab=dynamic_cast<te::AudioClipBase*>(safe->s.selectedClip.get())) {
                     auto modes=te::TimeStretcher::getPossibleModes(safe->s.engine,true);
@@ -1605,7 +1610,12 @@ private:
             menu.addSeparator();menuCommand(menu,18,"Zoom in");menuCommand(menu,19,"Zoom out");
         }
         if(category==4) {menuCommand(menu,12,"Audio / MIDI devices...");menuCommand(menu,13,"Plugin scanner...");menuCommand(menu,23,"Refresh inputs");menu.addSeparator();menu.addItem(1005,"Mono audio inputs",true,s.monoAudioInputs());}
-        if(category==5) {menu.addItem(1303,"User Guide / Manual...");}
+        if(category==5) {
+            menu.addItem(1303,"User Guide / Manual...");
+            menu.addItem(1308,"Check for updates...");
+            menu.addSeparator();
+            menu.addItem(1309,String("MiniDAW v")+MINIDAW_VERSION,false);
+        }
         present(std::move(menu),anchor);
     }
     void showProjectKeyMenu() {
@@ -1977,6 +1987,45 @@ private:
         if(rackWindow) if(auto* rack=dynamic_cast<SourceRack*>(rackWindow->getContentComponent())) rack->refresh();
         syncQuickEffects();
         syncing=false;layoutArrangement();layoutInspector();refresh();
+    }
+    void checkForUpdates(bool interactive) {
+        if(interactive) {s.message="Checking for updates...";refresh();}
+        updater.checkAsync(MINIDAW_VERSION,[safe=SafePointer<Workstation>(this),interactive](const Updater::Result& r) {
+            if(!safe) return;
+            if(!r.ok) {
+                if(interactive) {
+                    safe->s.message="Update check failed";safe->refresh();
+                    AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon,"Check for updates",
+                        "Could not reach GitHub Releases right now.");
+                }
+                return;
+            }
+            if(!r.updateAvailable) {
+                if(interactive) {
+                    safe->s.message="MiniDAW is up to date (v"+r.currentVersion+")";safe->refresh();
+                    AlertWindow::showMessageBoxAsync(MessageBoxIconType::InfoIcon,"Check for updates",
+                        "You are running the latest version (v"+r.currentVersion+").");
+                }
+                return;
+            }
+            safe->s.message="Update available: "+r.latestTag;safe->refresh();
+            AlertWindow::showAsync(MessageBoxOptions()
+                .withTitle("Update available")
+                .withMessage("MiniDAW "+r.latestTag+" is available (you are on v"+r.currentVersion+").")
+                .withButton("Update now",1)
+                .withButton("Release page",2)
+                .withButton("Later",0),
+                [safe,tag=r.latestTag](int choice) {
+                    if(!safe) return;
+                    if(choice==1) {
+                        Updater::launchUpdate(tag,[safe](const String& msg) {
+                            if(safe) {safe->s.message=msg;safe->refresh();}
+                        });
+                    } else if(choice==2) {
+                        URL("https://github.com/dkzeb/MiniDAW/releases/tag/"+tag).launchInDefaultBrowser();
+                    }
+                });
+        });
     }
     void offerRecovery() {
         if(s.file.getFileNameWithoutExtension().equalsIgnoreCase("Untitled")) return;

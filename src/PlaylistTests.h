@@ -204,6 +204,10 @@ static bool runPlaylistTests(Session& s,const File& dir) {
         stemOk=stemOut.existsAsFile() && stemOut.getSize()>1024;
     }
     ok &= check(stemOk,"per-track stem WAV render succeeds");
+    ok &= check(Updater::isNewerVersion("v0.4.3","0.4.2")
+                && !Updater::isNewerVersion("v0.4.2","0.4.2")
+                && Updater::isNewerVersion("v1.0.0","0.9.9"),
+                "in-app updater semver comparison works");
 
     // Leave a useful project to inspect: mixed media, automation and separate sources.
     return ok;
