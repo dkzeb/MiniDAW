@@ -4,7 +4,7 @@ A lightweight, native Linux DAW written in C++20 for **CachyOS** and low-power o
 
 MiniDAW focuses on reliable recording, bounded memory usage, and meeting audio callback deadlines rather than heavy visual effects.
 
-**Status: development alpha (`v0.4.0`).** Native Arch/CachyOS packages (`minidaw`) are published via GitHub Releases with a built-in updater (`minidaw-update`). Audio/UI acceptance has been verified on a second CachyOS machine, while physical MIDI hardware testing and extended legacy-hardware benchmarks remain open.
+**Status: development alpha (`v0.4.1`).** Native Arch/CachyOS packages (`minidaw`) are published via GitHub Releases with a built-in updater (`minidaw-update`). Audio/UI acceptance has been verified on a second CachyOS machine, while physical MIDI hardware testing and extended legacy-hardware benchmarks remain open.
 
 ## Installation & Updates (Arch / CachyOS)
 
@@ -22,7 +22,7 @@ Build from source (requires CMake, Ninja, Python, `rubberband`, `alsa-lib`, `fre
 ./build/MiniDAW_artefacts/Release/MiniDAW
 ```
 
-## Implemented in `0.4.0`
+## Implemented in `0.4.1`
 
 - **Playlist / Arrangement (`F5`)**: Track-based timeline with dockable browser and track inspector, WAV waveforms, MIDI preview, nondestructive move, trim, split, fades, clip gain handle, loop, and adjustable snap.
 - **Channel Rack / Sequence Pattern (`Step` / `F8`)**: FL-inspired 16/32-step sequencer with per-channel sample loading (`SamplerPlugin`), `+ New` and `Clone` pattern variations sharing the kit's sample bank, and direct handoff to Piano Roll.
@@ -31,7 +31,7 @@ Build from source (requires CMake, Ninja, Python, `rubberband`, `alsa-lib`, `fre
 - **Graphical 4-Band Track EQ**: Logarithmic frequency-response curve (`20 Hz`–`20 kHz`, `±20 dB`) with draggable band nodes, mouse-wheel Q control, phase invert, and reset.
 - **Mixer (`F9`) & Effects**: Channel strips and master, gain, pan, mute/solo, send/return buses, output routing, freeze/thaw, and automation clips with parameter curves.
 - **Plugins & Browser**: Built-in instruments/effects plus VST3 and LV2 hosting with out-of-process plugin scanning. Local Sounds browser with favorites, factory loops/presets, and tempo-matched audio preview.
-- **Project & Safety**: Unified `ValueTree` undo/redo with named history, project save, backup, autosave/recovery (skips `Untitled` sessions), and WAV/MIDI export.
+- **Project & Safety**: Unified `ValueTree` undo/redo with named history, project save, backup, autosave/recovery (skips `Untitled` sessions), and WAV, per-track stem WAV, and MIDI export.
 - **Lightweight & Compatible**: Baseline `x86-64` build without AVX/AVX2 requirements, Eco mode, and cached waveform peaks.
 
 ## Testing & Known Limits

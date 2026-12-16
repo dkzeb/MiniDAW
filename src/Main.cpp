@@ -1552,6 +1552,7 @@ private:
                 return;
             }
             if(id==1306) {safe->openWave();return;}
+            if(id==1307) {safe->exportStemsDialog();return;}
             if(id>=1400 && id<1420) {
                 if(auto* ab=dynamic_cast<te::AudioClipBase*>(safe->s.selectedClip.get())) {
                     auto modes=te::TimeStretcher::getPossibleModes(safe->s.engine,true);
@@ -1582,7 +1583,7 @@ private:
         if(category==0) {
             menuCommand(menu,0,"New project...");menuCommand(menu,1,"Open project...");menuCommand(menu,2,"Save project    Ctrl+S");
             menu.addSeparator();menuCommand(menu,3,"Import audio / MIDI...");
-            PopupMenu exportMenu;menuCommand(exportMenu,11,"Stereo WAV...");menuCommand(exportMenu,17,"MIDI file...");menu.addSubMenu("Export",exportMenu);
+            PopupMenu exportMenu;menuCommand(exportMenu,11,"Stereo WAV...");exportMenu.addItem(1307,"Stems (WAV per track)...");menuCommand(exportMenu,17,"MIDI file...");menu.addSubMenu("Export",exportMenu);
         }
         if(category==1) {
             menuCommand(menu,9,"Undo  "+s.edit->getUndoManager().getUndoDescription());menuCommand(menu,10,"Redo  "+s.edit->getUndoManager().getRedoDescription());menu.addSeparator();menuCommand(menu,26,"History...");
@@ -2399,6 +2400,47 @@ private:
                 safe->rendering=false;safe->setEnabled(true);safe->s.message=message;safe->refresh();
             });
         });refresh();
+    }
+    void exportStemsDialog() {
+        if(rendering || s.edit->getTransport().isRecording()) return;
+        if(s.projectLength()<=0) {s.message="Add or record clips before exporting";refresh();return;}
+        chooser=std::make_unique<FileChooser>("Choose folder for WAV stems (48 kHz / 24 bit)",s.file.getParentDirectory());
+        chooser->launchAsync(FileBrowserComponent::openMode|FileBrowserComponent::canSelectDirectories,
+            [safe=SafePointer<Workstation>(this)](const FileChooser& fc) {
+                if(!safe || fc.getResult()==File()) return;
+                Array<te::Track*> tracks;
+                for(auto* t:te::getAudioTracks(*safe->s.edit)) if(!t->getClips().isEmpty()) tracks.add(t);
+                if(tracks.isEmpty()) {safe->s.message="No non-empty tracks to export";safe->refresh();return;}
+                safe->s.edit->getTransport().stop(false,false);
+                safe->s.playlist->compileAutomation();
+                safe->rendering=true;safe->setEnabled(false);
+                safe->renderNextStem(fc.getResult(),tracks,0);
+                safe->refresh();
+            });
+    }
+    void renderNextStem(File folder,Array<te::Track*> tracks,int index) {
+        if(!isPositiveAndBelow(index,tracks.size())) {
+            rendering=false;setEnabled(true);
+            s.message="Exported "+String(tracks.size())+" stems to "+folder.getFullPathName();
+            refresh();return;
+        }
+        auto* track=tracks[index];
+        auto stemName=File::createLegalFileName(String(index+1).paddedLeft('0',2)+" - "+track->getName());
+        te::Renderer::Parameters p(*s.edit);
+        p.tracksToDo=te::toBitSet(Array<te::Track*>{track});
+        p.destFile=folder.getNonexistentChildFile(stemName,".wav");
+        p.audioFormat=&wavFormat;p.bitDepth=24;p.sampleRateForAudio=48000;
+        p.time={tp(0),tp(s.projectLength()+2)};p.createMidiFile=false;p.useMasterPlugins=false;p.canRenderInMono=false;
+        render=te::EditRenderer::render(p,[safe=SafePointer<Workstation>(this),folder,tracks,index](auto result) {
+            MessageManager::callAsync([safe,folder,tracks,index,result] {
+                if(!safe) return;
+                if(!result) {
+                    safe->rendering=false;safe->setEnabled(true);
+                    safe->s.message="Stem export failed: "+String(result.error());safe->refresh();return;
+                }
+                safe->renderNextStem(folder,tracks,index+1);
+            });
+        });
     }
     void timerCallback() override {
         auto& t=s.edit->getTransport();

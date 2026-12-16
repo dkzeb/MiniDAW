@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include <tracktion_engine/tracktion_engine.h>
 #include <cmath>
+#include <vector>
 
 class ChannelRack : public juce::Component,
                     private juce::ValueTree::Listener,
@@ -42,6 +43,21 @@ public:
             repaint();
         };
         addAndMakeVisible(stepsBox);
+
+        swingLabel.setJustificationType(juce::Justification::centredRight);
+        swingLabel.setColour(juce::Label::textColourId, juce::Colour(0xff9bb0b8));
+        addAndMakeVisible(swingLabel);
+
+        swingSlider.setSliderStyle(juce::Slider::LinearHorizontal);
+        swingSlider.setTextBoxStyle(juce::Slider::TextBoxRight, false, 40, 22);
+        swingSlider.setRange(0.0, 75.0, 1.0);
+        swingSlider.setTextValueSuffix("%");
+        swingSlider.onDragStart = [this] { s.edit->getUndoManager().beginNewTransaction("Pattern swing"); };
+        swingSlider.onValueChange = [this] {
+            if (syncingUI) return;
+            applySwingToClip();
+        };
+        addAndMakeVisible(swingSlider);
 
         newPatternBtn.onClick   = [this] { createOrSelectPattern(true, false); };
         clonePatternBtn.onClick = [this] { createOrSelectPattern(true, true); };
@@ -127,12 +143,31 @@ public:
 
             g.setColour(ink);
             g.setFont(12.5f);
-            g.drawText(sampler->getSoundName(row), strip.getX() + 14, strip.getY(), strip.getWidth() - 56, strip.getHeight(),
+            g.drawText(sampler->getSoundName(row), strip.getX() + 14, strip.getY(), strip.getWidth() - 102, strip.getHeight(),
                        juce::Justification::centredLeft, true);
 
-            // Replace & remove mini badges
-            auto rmRect = removeButtonRect(row, area);
+            // Mute, Gain, Replace & Remove controls
+            auto mRect  = muteButtonRect(row, area);
+            auto gRect  = gainBarRect(row, area);
             auto ldRect = loadButtonRect(row, area);
+            auto rmRect = removeButtonRect(row, area);
+
+            bool isMuted = isChannelMuted(row);
+            g.setColour(isMuted ? juce::Colour(0xff9a4444) : recessed);
+            g.fillRoundedRectangle(mRect.toFloat(), 3.0f);
+            g.setColour(isMuted ? juce::Colours::white : ink.withAlpha(0.75f));
+            g.setFont(10.5f);
+            g.drawText("M", mRect, juce::Justification::centred, false);
+
+            float gainDb = sampler->getSoundGainDb(row);
+            float gNorm = isMuted ? 0.0f : juce::jlimit(0.0f, 1.0f, (gainDb + 24.0f) / 30.0f);
+            g.setColour(recessed);
+            g.fillRoundedRectangle(gRect.toFloat(), 3.0f);
+            g.setColour(colour.withAlpha(0.75f));
+            auto gFill = gRect.toFloat();
+            gFill.setWidth(gFill.getWidth() * gNorm);
+            g.fillRoundedRectangle(gFill, 3.0f);
+
             g.setColour(recessed);
             g.fillRoundedRectangle(ldRect.toFloat(), 3.0f);
             g.fillRoundedRectangle(rmRect.toFloat(), 3.0f);
@@ -141,7 +176,7 @@ public:
             g.drawText("...", ldRect, juce::Justification::centred, false);
             g.drawText("x", rmRect, juce::Justification::centred, false);
 
-            // Step pads
+            // Step pads (with velocity bar height)
             const int note = sampler->getKeyNote(row);
             for (int step = 0; step < numSteps; ++step) {
                 auto pad = stepRect(row, step, area);
@@ -150,12 +185,17 @@ public:
                 bool active = vel > 0;
                 bool isPlay = (step == playStep);
 
-                juce::Colour fill = active
-                    ? colour.withMultipliedBrightness(vel < 80 ? 0.72f : 1.0f)
-                    : juce::Colour(groupAlt ? 0xff222b32 : 0xff2b363e);
-
-                g.setColour(fill);
+                g.setColour(juce::Colour(groupAlt ? 0xff222b32 : 0xff2b363e));
                 g.fillRoundedRectangle(pad.toFloat(), 4.0f);
+                if (active) {
+                    float vNorm = juce::jlimit(0.15f, 1.0f, vel / 127.0f);
+                    auto fillR = pad.toFloat();
+                    float h = fillR.getHeight() * vNorm;
+                    fillR.setY(fillR.getBottom() - h);
+                    fillR.setHeight(h);
+                    g.setColour(isMuted ? colour.withAlpha(0.35f) : colour);
+                    g.fillRoundedRectangle(fillR, 3.5f);
+                }
                 g.setColour(isPlay ? juce::Colours::white : (active ? colour.brighter(0.25f) : border));
                 g.drawRoundedRectangle(pad.toFloat(), 4.0f, isPlay ? 1.6f : 1.0f);
             }
@@ -165,21 +205,34 @@ public:
     void resized() override {
         auto r = getLocalBounds().reduced(10);
         auto bar = r.removeFromTop(30);
-        patternBox.setBounds(bar.getX(), bar.getY(), 140, 26);
-        newPatternBtn.setBounds(patternBox.getRight() + 6, bar.getY(), 64, 26);
-        clonePatternBtn.setBounds(newPatternBtn.getRight() + 6, bar.getY(), 62, 26);
-        addSampleBtn.setBounds(clonePatternBtn.getRight() + 6, bar.getY(), 100, 26);
-        stepsBox.setBounds(addSampleBtn.getRight() + 6, bar.getY(), 140, 26);
-        pianoBtn.setBounds(bar.getRight() - 86, bar.getY(), 86, 26);
-        clearBtn.setBounds(pianoBtn.getX() - 68, bar.getY(), 62, 26);
+        patternBox.setBounds(bar.getX(), bar.getY(), 128, 26);
+        newPatternBtn.setBounds(patternBox.getRight() + 5, bar.getY(), 58, 26);
+        clonePatternBtn.setBounds(newPatternBtn.getRight() + 5, bar.getY(), 56, 26);
+        addSampleBtn.setBounds(clonePatternBtn.getRight() + 5, bar.getY(), 96, 26);
+        stepsBox.setBounds(addSampleBtn.getRight() + 5, bar.getY(), 132, 26);
+        swingLabel.setBounds(stepsBox.getRight() + 4, bar.getY() + 2, 42, 22);
+        swingSlider.setBounds(swingLabel.getRight() + 2, bar.getY() + 2, 118, 22);
+        pianoBtn.setBounds(bar.getRight() - 82, bar.getY(), 82, 26);
+        clearBtn.setBounds(pianoBtn.getX() - 62, bar.getY(), 58, 26);
     }
 
     void mouseDown(const juce::MouseEvent& e) override {
         auto area = gridArea();
         if (!area.contains(e.getPosition()) || !sampler) return;
+        dragRow = -1; dragStep = -1; dragGainRow = -1;
 
         const int rows = sampler->getNumSounds();
         for (int row = 0; row < rows; ++row) {
+            if (muteButtonRect(row, area).contains(e.getPosition())) {
+                toggleChannelMute(row);
+                return;
+            }
+            if (gainBarRect(row, area).contains(e.getPosition())) {
+                dragGainRow = row;
+                s.edit->getUndoManager().beginNewTransaction("Channel volume");
+                updateChannelGainFromX(row, e.position.x, area);
+                return;
+            }
             if (removeButtonRect(row, area).contains(e.getPosition())) {
                 s.edit->getUndoManager().beginNewTransaction("Remove channel sample");
                 sampler->removeSound(row);
@@ -200,11 +253,36 @@ public:
             }
             for (int step = 0; step < numSteps; ++step) {
                 if (stepRect(row, step, area).contains(e.getPosition())) {
+                    bool existed = hitVelocity(sampler->getKeyNote(row), step) > 0;
                     toggleStep(row, step, e.mods.isPopupMenu());
+                    if (!existed && !e.mods.isPopupMenu()) {
+                        dragRow = row;
+                        dragStep = step;
+                        dragStartY = e.position.y;
+                        dragStartVel = 100;
+                    } else if (existed && !e.mods.isPopupMenu()) {
+                        // Also allow dragging existing step if user holds Shift
+                    }
                     return;
                 }
             }
         }
+    }
+
+    void mouseDrag(const juce::MouseEvent& e) override {
+        auto area = gridArea();
+        if (dragGainRow >= 0 && sampler) {
+            updateChannelGainFromX(dragGainRow, e.position.x, area);
+            return;
+        }
+        if (dragRow >= 0 && dragStep >= 0 && sampler && clip) {
+            int vel = juce::jlimit(15, 127, dragStartVel + juce::roundToInt((dragStartY - e.position.y) * 1.5f));
+            setStepVelocity(sampler->getKeyNote(dragRow), dragStep, vel);
+        }
+    }
+
+    void mouseUp(const juce::MouseEvent&) override {
+        dragRow = -1; dragStep = -1; dragGainRow = -1;
     }
 
 private:
@@ -214,10 +292,15 @@ private:
     juce::TextButton newPatternBtn {"+ New"}, clonePatternBtn {"Clone"}, addSampleBtn {"+ Add sample"},
                      clearBtn {"Clear"}, pianoBtn {"Piano roll"};
     juce::ComboBox patternBox, stepsBox;
+    juce::Label swingLabel {"", "Swing"};
+    juce::Slider swingSlider;
     std::unique_ptr<juce::FileChooser> chooser;
     bool syncingUI = false;
     int numSteps = 16;
-    static constexpr int labelWidth = 216, rowH = 38;
+    int dragRow = -1, dragStep = -1, dragGainRow = -1, dragStartVel = 100;
+    float dragStartY = 0.0f;
+    std::vector<float> savedGainDb;
+    static constexpr int labelWidth = 248, rowH = 38;
 
     juce::Rectangle<int> gridArea() const {
         auto r = getLocalBounds().reduced(10);
@@ -229,6 +312,16 @@ private:
         return {area.getX() + 4, area.getY() + 6 + row * rowH, area.getWidth() - 8, rowH - 2};
     }
 
+    juce::Rectangle<int> muteButtonRect(int row, juce::Rectangle<int> area) const {
+        auto strip = rowBounds(row, area).removeFromLeft(labelWidth);
+        return {strip.getRight() - 96, strip.getY() + 7, 20, 22};
+    }
+
+    juce::Rectangle<int> gainBarRect(int row, juce::Rectangle<int> area) const {
+        auto strip = rowBounds(row, area).removeFromLeft(labelWidth);
+        return {strip.getRight() - 73, strip.getY() + 11, 24, 14};
+    }
+
     juce::Rectangle<int> loadButtonRect(int row, juce::Rectangle<int> area) const {
         auto strip = rowBounds(row, area).removeFromLeft(labelWidth);
         return {strip.getRight() - 46, strip.getY() + 7, 20, 22};
@@ -237,6 +330,70 @@ private:
     juce::Rectangle<int> removeButtonRect(int row, juce::Rectangle<int> area) const {
         auto strip = rowBounds(row, area).removeFromLeft(labelWidth);
         return {strip.getRight() - 23, strip.getY() + 7, 18, 22};
+    }
+
+    bool isChannelMuted(int row) const {
+        return sampler && sampler->getSoundGainDb(row) <= -90.0f;
+    }
+
+    void toggleChannelMute(int row) {
+        if (!sampler) return;
+        if ((int)savedGainDb.size() <= row) savedGainDb.resize((size_t)row + 1, 0.0f);
+        s.edit->getUndoManager().beginNewTransaction("Toggle channel mute");
+        if (isChannelMuted(row)) {
+            sampler->setSoundGains(row, savedGainDb[(size_t)row], sampler->getSoundPan(row));
+        } else {
+            savedGainDb[(size_t)row] = sampler->getSoundGainDb(row);
+            sampler->setSoundGains(row, -100.0f, sampler->getSoundPan(row));
+        }
+        repaint();
+    }
+
+    void updateChannelGainFromX(int row, float x, juce::Rectangle<int> area) {
+        if (!sampler) return;
+        auto gRect = gainBarRect(row, area);
+        float norm = juce::jlimit(0.0f, 1.0f, (x - (float)gRect.getX()) / juce::jmax(1.0f, (float)gRect.getWidth()));
+        float db = -24.0f + norm * 30.0f;
+        if ((int)savedGainDb.size() <= row) savedGainDb.resize((size_t)row + 1, 0.0f);
+        savedGainDb[(size_t)row] = db;
+        sampler->setSoundGains(row, db, sampler->getSoundPan(row));
+        repaint();
+    }
+
+    double stepBeatPosition(int step) const {
+        double swingOffset = (step % 2 == 1) ? (swingSlider.getValue() / 100.0) * 0.125 : 0.0;
+        return step * 0.25 + swingOffset;
+    }
+
+    te::MidiNote* findStepNote(int note, int step) const {
+        if (!clip) return nullptr;
+        const double baseBeat = step * 0.25;
+        for (auto* n : clip->getSequence().getNotes())
+            if (n->getNoteNumber() == note && std::abs(n->getStartBeat().inBeats() - baseBeat) < 0.11)
+                return n;
+        return nullptr;
+    }
+
+    void setStepVelocity(int note, int step, int velocity) {
+        if (auto* n = findStepNote(note, step)) {
+            n->setVelocity(velocity, &s.edit->getUndoManager());
+            repaint();
+            if (changed) changed();
+        }
+    }
+
+    void applySwingToClip() {
+        if (!clip) return;
+        auto* um = &s.edit->getUndoManager();
+        for (int step = 1; step < numSteps; step += 2) {
+            double newBeat = stepBeatPosition(step);
+            for (auto* n : clip->getSequence().getNotes()) {
+                if (std::abs(n->getStartBeat().inBeats() - step * 0.25) < 0.11)
+                    n->setStartAndLength(te::BeatPosition::fromBeats(newBeat), n->getLengthBeats(), um);
+            }
+        }
+        repaint();
+        if (changed) changed();
     }
 
     juce::Rectangle<int> stepRect(int row, int step, juce::Rectangle<int> area) const {
@@ -409,11 +566,7 @@ private:
     }
 
     int hitVelocity(int note, int step) const {
-        if (!clip) return 0;
-        const double targetBeat = step * 0.25;
-        for (auto* n : clip->getSequence().getNotes())
-            if (n->getNoteNumber() == note && std::abs(n->getStartBeat().inBeats() - targetBeat) < 0.05)
-                return n->getVelocity();
+        if (auto* n = findStepNote(note, step)) return n->getVelocity();
         return 0;
     }
 
@@ -421,17 +574,15 @@ private:
         ensurePatternExists();
         if (!clip || !sampler) return;
         const int note = sampler->getKeyNote(row);
-        const double targetBeat = step * 0.25;
+        const double targetBeat = stepBeatPosition(step);
         auto* um = &s.edit->getUndoManager();
         um->beginNewTransaction("Edit pattern step");
         auto& seq = clip->getSequence();
-        for (auto* n : seq.getNotes()) {
-            if (n->getNoteNumber() == note && std::abs(n->getStartBeat().inBeats() - targetBeat) < 0.05) {
-                seq.removeNote(*n, um);
-                repaint();
-                if (changed) changed();
-                return;
-            }
+        if (auto* existing = findStepNote(note, step)) {
+            seq.removeNote(*existing, um);
+            repaint();
+            if (changed) changed();
+            return;
         }
         if (!softOrRemove) {
             seq.addNote(note, te::BeatPosition::fromBeats(targetBeat), te::BeatDuration::fromBeats(0.22), 100, 0, um);
