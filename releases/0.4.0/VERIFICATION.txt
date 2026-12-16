@@ -1,0 +1,23 @@
+pkgname = minidaw
+pkgver = 0.4.0-1
+arch = x86_64
+      Properties: x86 ISA needed: x86-64-baseline
+	linux-vdso.so.1 (0x00007f2c73c69000)
+	libatomic.so.1 => /usr/lib/libatomic.so.1 (0x00007f2c73c1c000)
+	libasound.so.2 => /usr/lib/libasound.so.2 (0x00007f2c73afb000)
+	libfontconfig.so.1 => /usr/lib/libfontconfig.so.1 (0x00007f2c71f78000)
+	libfreetype.so.6 => /usr/lib/libfreetype.so.6 (0x00007f2c71e48000)
+	librubberband.so.3 => /usr/lib/librubberband.so.3 (0x00007f2c71dd2000)
+	libfftw3.so.3 => /usr/lib/libfftw3.so.3 (0x00007f2c71a00000)
+	libsamplerate.so.0 => /usr/lib/libsamplerate.so.0 (0x00007f2c71c63000)
+	libstdc++.so.6 => /usr/lib/libstdc++.so.6 (0x00007f2c71600000)
+	libm.so.6 => /usr/lib/libm.so.6 (0x00007f2c714f8000)
+	libgcc_s.so.1 => /usr/lib/libgcc_s.so.1 (0x00007f2c73ac3000)
+	libc.so.6 => /usr/lib/libc.so.6 (0x00007f2c71200000)
+	/lib64/ld-linux-x86-64.so.2 => /usr/lib64/ld-linux-x86-64.so.2 (0x00007f2c73c6b000)
+	libexpat.so.1 => /usr/lib/libexpat.so.1 (0x00007f2c71c29000)
+	libz.so.1 => /usr/lib/libz.so.1 (0x00007f2c719c8000)
+	libbz2.so.1.0 => /usr/lib/libbz2.so.1.0 (0x00007f2c73aae000)
+	libpng16.so.16 => /usr/lib/libpng16.so.16 (0x00007f2c71973000)
+	libbrotlidec.so.1 => /usr/lib/libbrotlidec.so.1 (0x00007f2c71c19000)
+	libbrotlicommon.so.1 => /usr/lib/libbrotlicommon.so.1 (0x00007f2c71950000)

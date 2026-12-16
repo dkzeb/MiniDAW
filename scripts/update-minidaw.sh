@@ -34,7 +34,10 @@ fi
 
 installed=""
 if command -v pacman >/dev/null 2>&1; then
-    installed=$(pacman -Q minidaw-playlist 2>/dev/null | awk '{print $2}' || true)
+    installed=$(pacman -Q minidaw 2>/dev/null | awk '{print $2}' || true)
+    if [[ -z "$installed" ]]; then
+        installed=$(pacman -Q minidaw-playlist 2>/dev/null | awk '{print $2}' || true)
+    fi
 fi
 
 resolve_latest_tag() {
@@ -74,10 +77,10 @@ trap 'rm -rf "$tmpdir"' EXIT
 
 if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
     gh release download "$tag" --repo "$REPO" --dir "$tmpdir" \
-        --pattern 'minidaw-playlist-*.pkg.tar.zst' --pattern 'SHA256SUMS'
+        --pattern 'minidaw-[0-9]*.pkg.tar.zst' --pattern 'SHA256SUMS'
 else
     base_url="https://github.com/${REPO}/releases/download/${tag}"
-    pkg_name="minidaw-playlist-${latest_ver}-1-x86_64.pkg.tar.zst"
+    pkg_name="minidaw-${latest_ver}-1-x86_64.pkg.tar.zst"
     auth_header=()
     if [[ -n "${GITHUB_TOKEN:-}" ]]; then
         auth_header=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
@@ -87,7 +90,7 @@ else
 fi
 
 (cd "$tmpdir" && sha256sum -c SHA256SUMS)
-pkg_file=$(find "$tmpdir" -maxdepth 1 -name 'minidaw-playlist-*.pkg.tar.zst' | head -n1)
+pkg_file=$(find "$tmpdir" -maxdepth 1 -name 'minidaw-[0-9]*.pkg.tar.zst' | head -n1)
 if [[ -z "$pkg_file" ]]; then
     printf 'Downloaded package file not found in %s\n' "$tmpdir" >&2
     exit 1

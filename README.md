@@ -1,40 +1,43 @@
 # MiniDAW
 
-En let, native C++-DAW til CachyOS og anden Linux, bygget med JUCE og Tracktion Engine. Ingen browser-runtime.
+A lightweight, native Linux DAW written in C++20 for **CachyOS** and low-power or legacy hardware — built directly on **JUCE** and **Tracktion Engine** with no Electron or browser runtime.
 
-**Status: kørende udviklings-alpha.** Release-build og lokal Arch/CachyOS-pakke er bygget. Fysisk optagelse og legacy-hardware er endnu ikke godkendt gennem en længere hardwaretest.
+MiniDAW focuses on reliable recording, bounded memory usage, and meeting audio callback deadlines rather than heavy visual effects.
 
-## Start
+**Status: development alpha (`v0.4.0`).** Native Arch/CachyOS packages (`minidaw`) are published via GitHub Releases with a built-in updater (`minidaw-update`). Audio/UI acceptance has been verified on a second CachyOS machine, while physical MIDI hardware testing and extended legacy-hardware benchmarks remain open.
+
+## Installation & Updates (Arch / CachyOS)
+
+Download the latest `.pkg.tar.zst` from [GitHub Releases](https://github.com/dkzeb/MiniDAW/releases), or update an existing installation with:
 
 ```bash
-./build/MiniDAW_artefacts/Release/MiniDAW
+minidaw-update
 ```
 
-Første build fra kildekoden:
+Build from source (requires CMake, Ninja, Python, `rubberband`, `alsa-lib`, `freetype2`, `fontconfig`, and X11 development libraries):
 
 ```bash
 ./scripts/bootstrap.sh
+./scripts/test.sh
+./build/MiniDAW_artefacts/Release/MiniDAW
 ```
 
-## Implementeret
+## Implemented in `0.4.0`
 
-- Audio- og MIDI-optagelse, inputvalg, arm og monitoring.
-- Separat playlistvindue (F5) med dockbar browser og sporinspektør, WAV-bølgeformer, MIDI-preview, import, clip-flytning, trim, split, fades, loop og justerbar snap.
-- Piano roll med noter, længde, pitch og velocity.
-- Flydende mixervindue (F9) med kanalstriber og master, gain, pan, mute/solo, instrument og inserts pr. spor.
-- Kategoriserede dropdown-menuer, lokale spor-/clip-handlinger og transport med timecode, takter/beats/ticks og sekunder.
-- Interne instrumenter/effekter samt VST3- og LV2-hosting, separat pluginscanner, bypass, omarrangering og pluginvinduer.
-- Taktartsskift pr. takt, projektets skala, MIDI-quantize med strength og swing, transpose og humanize.
-- Lokal Sounds-browser med favoritter, MiniDAW-presets og lyd-preview med tempo-match, når filens loop-metadata kan bruges.
-- Send/return-busser, output-routing, freeze/thaw og enkle automationpunkter.
-- Ét fælles ValueTree-baseret undo/redo-system med navngivne transaktioner og synlig historik.
-- Projektlagring, backup, autosave/recovery og WAV/MIDI-eksport.
-- Eco-tilstand, cachede bølgeformer, begrænset tegning og kompatibel x86-64-build uden et eksplicit AVX-krav.
+- **Playlist / Arrangement (`F5`)**: Track-based timeline with dockable browser and track inspector, WAV waveforms, MIDI preview, nondestructive move, trim, split, fades, clip gain handle, loop, and adjustable snap.
+- **Channel Rack / Sequence Pattern (`Step` / `F8`)**: FL-inspired 16/32-step sequencer with per-channel sample loading (`SamplerPlugin`), `+ New` and `Clone` pattern variations sharing the kit's sample bank, and direct handoff to Piano Roll.
+- **Piano Roll (`F7`)**: MIDI note editing with length, velocity, MIDI CC lane, quantize (strength & swing), transpose, humanize, and project scale.
+- **Wave Editor & Time-Stretch**: Double-click any audio clip to open the Wave Editor with waveform view, detected transients, draggable warp markers (`WarpTimeManager`), pitch transpose, and selectable **SoundTouch**, **Rubber Band** (`Melodic` / `Percussive`), and **Signalsmith Stretch** (`Default` / `Cheaper`) modes.
+- **Graphical 4-Band Track EQ**: Logarithmic frequency-response curve (`20 Hz`–`20 kHz`, `±20 dB`) with draggable band nodes, mouse-wheel Q control, phase invert, and reset.
+- **Mixer (`F9`) & Effects**: Channel strips and master, gain, pan, mute/solo, send/return buses, output routing, freeze/thaw, and automation clips with parameter curves.
+- **Plugins & Browser**: Built-in instruments/effects plus VST3 and LV2 hosting with out-of-process plugin scanning. Local Sounds browser with favorites, factory loops/presets, and tempo-matched audio preview.
+- **Project & Safety**: Unified `ValueTree` undo/redo with named history, project save, backup, autosave/recovery (skips `Untitled` sessions), and WAV/MIDI export.
+- **Lightweight & Compatible**: Baseline `x86-64` build without AVX/AVX2 requirements, Eco mode, and cached waveform peaks.
 
-Lokalt målt: cirka 43,6 MiB RAM og 0,54 sekunder til vist vindue i tomt projekt. Idle-CPU var 5,7 % af én logisk kerne og kræver mere optimering for at nå målet på under 1 %. Dette er målt på en Ryzen 7 7730U, ikke legacy-hardware.
+## Testing & Known Limits
 
-19 automatiserede motorkontroller består, herunder hosted audio/MIDI-optagelse, parametertilstand, native LV2 og faktisk WAV-rendering. VST3 er kompileret ind; en ekstern VST3-pluginmatrix er ikke afprøvet. Se [validering](docs/VALIDATION.md) for præcise målinger og grænser.
+- `./scripts/test.sh` runs **63** automated engine checks (hosted audio/MIDI recording, nondestructive editing, LV2 parameter persistence, automation rendering, factory presets/loops, and UI geometry).
+- Previous local baseline measurement on a Ryzen 7 7730U: ~43.6 MiB RAM and 0.54 s to first window in an empty project (~5.7% idle CPU of one logical core).
+- See [`docs/BACKLOG.md`](docs/BACKLOG.md) for open items (Ableton Link, MIDI beat clock follower, third-party preset import, and MIDI hardware measurement), as well as [`docs/USAGE.md`](docs/USAGE.md), [`docs/PLAN.md`](docs/PLAN.md), [`docs/VALIDATION.md`](docs/VALIDATION.md), and [`AGENTS.md`](AGENTS.md).
 
-Se [brugervejledning](docs/USAGE.md), [plan og research](docs/PLAN.md) og [projektregler](AGENTS.md). Hele Tracktions featurekatalog er ikke eksponeret; blandt andet comping, fuld automation-tegning, MIDI-learn-UI, CLAP og stemeksport udestår.
-
-Endelig distributionslicens er endnu ikke valgt. De fastlåste tredjepartslicenser gælder separat; pakken er til lokal afprøvning.
+Final distribution license has not yet been selected; pinned third-party licenses (Tracktion Engine, JUCE, Signalsmith Stretch, etc.) apply separately.

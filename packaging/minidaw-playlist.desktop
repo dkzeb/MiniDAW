@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=MiniDAW Playlist
-Comment=Native audio, MIDI and automation playlist workstation
-Exec=MiniDAW
-Icon=minidaw-playlist
-StartupWMClass=MiniDAW
-Categories=AudioVideo;Audio;Midi;Sequencer;
-Terminal=false

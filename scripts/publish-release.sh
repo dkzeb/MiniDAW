@@ -14,7 +14,7 @@ fi
 
 tag="v${version}"
 rel_dir="releases/${version}"
-pkg="${rel_dir}/minidaw-playlist-${version}-1-x86_64.pkg.tar.zst"
+pkg="${rel_dir}/minidaw-${version}-1-x86_64.pkg.tar.zst"
 sums="${rel_dir}/SHA256SUMS"
 notes="${rel_dir}/INSTALL.md"
 verify="${rel_dir}/VERIFICATION.txt"

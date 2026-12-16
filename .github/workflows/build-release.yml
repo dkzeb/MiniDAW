@@ -24,7 +24,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed \
             git cmake ninja python pkgconf github-cli \
-            alsa-lib freetype2 fontconfig \
+            alsa-lib freetype2 fontconfig pipewire-jack rubberband \
             libx11 libxext libxinerama libxrandr libxcursor
 
       - name: Checkout repository with submodules
@@ -54,22 +54,22 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           rel_dir="releases/${version}"
           mkdir -p "$rel_dir"
-          cp "packaging/minidaw-playlist-${version}-1-x86_64.pkg.tar.zst" "$rel_dir/"
-          (cd "$rel_dir" && sha256sum "minidaw-playlist-${version}-1-x86_64.pkg.tar.zst" > SHA256SUMS && sha256sum -c SHA256SUMS)
+          cp "packaging/minidaw-${version}-1-x86_64.pkg.tar.zst" "$rel_dir/"
+          (cd "$rel_dir" && sha256sum "minidaw-${version}-1-x86_64.pkg.tar.zst" > SHA256SUMS && sha256sum -c SHA256SUMS)
           {
-            echo "pkgname = minidaw-playlist"
+            echo "pkgname = minidaw"
             echo "pkgver = ${version}-1"
             echo "arch = x86_64"
-            LC_ALL=C readelf -n packaging/pkg/minidaw-playlist/usr/bin/MiniDAW | grep -E "x86 ISA needed:" || true
-            ldd packaging/pkg/minidaw-playlist/usr/bin/MiniDAW
+            LC_ALL=C readelf -n packaging/pkg/minidaw/usr/bin/MiniDAW | grep -E "x86 ISA needed:" || true
+            ldd packaging/pkg/minidaw/usr/bin/MiniDAW
           } > "${rel_dir}/VERIFICATION.txt"
 
       - name: Upload package artifact
         uses: actions/upload-artifact@v4
         with:
-          name: minidaw-playlist-${{ steps.release.outputs.version }}
+          name: minidaw-${{ steps.release.outputs.version }}
           path: |
-            releases/${{ steps.release.outputs.version }}/minidaw-playlist-${{ steps.release.outputs.version }}-1-x86_64.pkg.tar.zst
+            releases/${{ steps.release.outputs.version }}/minidaw-${{ steps.release.outputs.version }}-1-x86_64.pkg.tar.zst
             releases/${{ steps.release.outputs.version }}/SHA256SUMS
             releases/${{ steps.release.outputs.version }}/VERIFICATION.txt
 
@@ -81,7 +81,7 @@ jobs:
         run: |
           tag="v${REL_VERSION}"
           rel_dir="releases/${REL_VERSION}"
-          pkg="${rel_dir}/minidaw-playlist-${REL_VERSION}-1-x86_64.pkg.tar.zst"
+          pkg="${rel_dir}/minidaw-${REL_VERSION}-1-x86_64.pkg.tar.zst"
           sums="${rel_dir}/SHA256SUMS"
           verify="${rel_dir}/VERIFICATION.txt"
           notes="${rel_dir}/INSTALL.md"

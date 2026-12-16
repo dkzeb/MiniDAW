@@ -1,6 +1,8 @@
 /build/
 /third_party/*
 !/third_party/tracktion_engine
+!/third_party/signalsmith-stretch
+!/third_party/signalsmith-linear
 /test-output/
 *.wav
 *.tracktionedit

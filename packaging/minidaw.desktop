@@ -1,8 +1,9 @@
 [Desktop Entry]
 Type=Application
 Name=MiniDAW
-Comment=Lightweight native audio and MIDI workstation
+Comment=Native audio, MIDI and automation workstation
 Exec=MiniDAW
-Icon=multimedia-volume-control
+Icon=minidaw
+StartupWMClass=MiniDAW
 Categories=AudioVideo;Audio;Midi;Sequencer;
 Terminal=false

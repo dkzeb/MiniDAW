@@ -4,6 +4,7 @@
 #include <iostream>
 #include <ctime>
 #include "PowerInhibitor.h"
+#include "EqualiserEditor.h"
 
 namespace te = tracktion;
 using namespace juce;
@@ -469,6 +470,8 @@ public:
 class Workstation;
 #include "Tools.h"
 #include "Timeline.h"
+#include "WaveEditor.h"
+#include "ChannelRack.h"
 
 static double quantizedMidiStart(double start,double step,double strength,double swing) {
     const auto cell=(int64)std::floor(start/step);
@@ -1012,7 +1015,7 @@ private:
     RecordButton record;
     OwnedArray<TextButton> menus;
     TextButton addTrackMenu {"+ Add"}, clipTools {"Clip"}, trackTools {"..."}, mixerButton {"Mixer"}, pianoButton {"Piano roll"};
-    TextButton arrangementButton {""}, rackButton {""};
+    TextButton arrangementButton {""}, rackButton {""}, patternButton {"Step"};
     TextButton timeSigBtn {"4/4"}, keySigBtn {"C Maj"}, gridBtn {"1/16"}, browserBtn {"Browser"};
     TextButton undoBtn {""}, redoBtn {""}, settingsBtn {""}, linkBtn {""}, eqBtn {"EQ"}, compBtn {"Compressor"}, delayBtn {"Delay"}, reverbBtn {"Reverb"};
     te::LevelMeasurer::Client masterClient;
@@ -1029,7 +1032,7 @@ private:
     OwnedArray<ToggleButton> bypassButtons;
     OwnedArray<TextButton> removeButtons;
     OwnedArray<PluginEditorWindow> windows;
-    std::unique_ptr<DocumentWindow> pianoWindow;
+    std::unique_ptr<DocumentWindow> pianoWindow, waveWindow, patternWindow;
     std::unique_ptr<HistoryWindow> historyWindow;
     std::unique_ptr<DocumentWindow> mixerWindow,automationWindow,rackWindow;
     std::unique_ptr<PanelWindow> inspectorWindow,browserWindow;
@@ -1053,7 +1056,7 @@ public:
         first.getParentDirectory().createDirectory();
         if(!s.open(first)) s.open(chooserFolder.getNonexistentChildFile("Recovered session",{},false).getChildFile("Session.tracktionedit"));
         s.edit->state.addListener(this);
-        for(auto* c:std::initializer_list<Component*>{&play,&stop,&record,&rewind,&undoBtn,&redoBtn,&settingsBtn,&linkBtn,&timeSigBtn,&keySigBtn,&loop,&click,&economy,&title,&clock,&bpm,&bpmLabel,&arrangementButton,&mixerButton,&pianoButton,&rackButton,&browserBtn,&arrangement})
+        for(auto* c:std::initializer_list<Component*>{&play,&stop,&record,&rewind,&undoBtn,&redoBtn,&settingsBtn,&linkBtn,&timeSigBtn,&keySigBtn,&loop,&click,&economy,&title,&clock,&bpm,&bpmLabel,&arrangementButton,&mixerButton,&pianoButton,&rackButton,&patternButton,&browserBtn,&arrangement})
             addAndMakeVisible(c);
         for(auto* c:std::initializer_list<Component*>{&timeline,&browser,&tools,&addTrackMenu,&clipTools,&gridBtn,&snap,&stretch,&status,&inspector})
             arrangement.addAndMakeVisible(c);
@@ -1067,6 +1070,8 @@ public:
         browserBtn.setButtonText({});browserBtn.setTooltip("Show or hide Browser");
         rackButton.setTooltip("Source & Instrument Rack");
         rackButton.onClick=[this] {showRack();};
+        patternButton.setTooltip("Channel Rack / Step Sequencer (F8)");
+        patternButton.onClick=[this] {openChannelRack();};
         play.setButtonText({});stop.setButtonText({});rewind.setButtonText({});record.setButtonText({});
         loop.setButtonText({});click.setButtonText({});
         linkBtn.setTooltip("MIDI clock output and timecode input");
@@ -1174,6 +1179,7 @@ public:
             syncInspector();refresh();
         };
         timeline.editMidi=[this] { openPiano(); };
+        timeline.editWave=[this] { openWave(); };
         timeline.editAutomation=[this] {openAutomation();};
         addAction("New",[this] { chooseProject(false); });
         addAction("Open",[this] { chooseProject(true); });
@@ -1327,7 +1333,8 @@ public:
         mixerButton.setBounds(510,2,28,24);
         browserBtn.setBounds(542,2,28,24);
         rackButton.setBounds(574,2,28,24);
-        title.setBounds(612,2,jmax(100,getWidth()-624),24);title.setJustificationType(Justification::centredRight);
+        patternButton.setBounds(606,2,44,24);
+        title.setBounds(656,2,jmax(100,getWidth()-668),24);title.setJustificationType(Justification::centredRight);
 
         // Group 2: Undo/Redo + Transport + Loop + Click
         undoBtn.setBounds(18,43,26,28);redoBtn.setBounds(46,43,26,28);
@@ -1412,6 +1419,7 @@ public:
         if(k.getKeyCode()==KeyPress::F5Key) {showArrangement();return true;}
         if(k.getKeyCode()==KeyPress::F9Key) {showMixer();return true;}
         if(k.getKeyCode()==KeyPress::F7Key) {openPiano();return true;}
+        if(k.getKeyCode()==KeyPress::F8Key) {openChannelRack();return true;}
         if(k.getKeyCode()==KeyPress::F11Key) {setFullscreenMode(!fullscreenMode);return true;}
         if(k==KeyPress::spaceKey) { play.onClick();return true; }
         if(k.getModifiers().isCommandDown() && k.getTextCharacter()=='s') {s.save();dirty=false;return true;}
@@ -1512,6 +1520,7 @@ private:
             if(id==1005) {safe->s.setMonoAudioInputs(!safe->s.monoAudioInputs());safe->syncInspector();return;}
             if(id==1001) {safe->showMixer();return;}
             if(id==1002) {safe->openPiano();return;}
+            if(id==1006) {safe->openChannelRack();return;}
             if(id==1100) {safe->openAutomation();return;}
             if(id==1101) {safe->showSourceMenu();return;}
             if(id==1102) {safe->renameLane();return;}
@@ -1540,6 +1549,19 @@ private:
                     "Start with File > New Project or import audio/MIDI. Right-click Record to select and arm an input. Use Space to play and Stop to keep recorded clips.\n\n"
                     "F5 opens Playlist, F7 opens the selected MIDI clip and F9 opens Mixer. V selects, P draws, B paints and C cuts. Use the grid control to change clip snap.\n\n"
                     "Select a lane or clip before editing. The Playlist inspector handles inserts and recording sources. Save via Ctrl+S or export via File > Export.");
+                return;
+            }
+            if(id==1306) {safe->openWave();return;}
+            if(id>=1400 && id<1420) {
+                if(auto* ab=dynamic_cast<te::AudioClipBase*>(safe->s.selectedClip.get())) {
+                    auto modes=te::TimeStretcher::getPossibleModes(safe->s.engine,true);
+                    int idx=id-1400;
+                    if(isPositiveAndBelow(idx,modes.size())) {
+                        safe->transaction("Time-stretch mode");
+                        ab->setTimeStretchMode(te::TimeStretcher::getModeFromName(safe->s.engine,modes[idx]));
+                        safe->refresh();
+                    }
+                }
                 return;
             }
             if(id==1304) {
@@ -1721,7 +1743,18 @@ private:
         PopupMenu menu;menu.addSectionHeader(s.selectedClip->getName());menuCommand(menu,29,"Duplicate");menu.addItem(1101,"Route to instrument / mixer channel...");
         menu.addItem(1002,"Open piano roll",dynamic_cast<te::MidiClip*>(s.selectedClip.get())!=nullptr);
         menuCommand(menu,7,"Split at playhead");menuCommand(menu,15,"Loop this clip");
-        if(auto* ab=dynamic_cast<te::AudioClipBase*>(s.selectedClip.get())) {menuCommand(menu,22,"Apply short fades");if(std::abs(ab->getSpeedRatio()-1.0)>0.01) menu.addItem(1304,"Reset stretch (1.0x)");menu.addItem(1301,"Normalize source to 0 dBFS",ab->canHaveEffects(),findClipEffect(*ab,te::ClipEffect::EffectType::normalise).isValid());menu.addItem(1305,"Reverse source",ab->canHaveEffects(),findClipEffect(*ab,te::ClipEffect::EffectType::reverse).isValid());}
+        if(auto* ab=dynamic_cast<te::AudioClipBase*>(s.selectedClip.get())) {
+            menuCommand(menu,22,"Apply short fades");
+            if(dynamic_cast<te::WaveAudioClip*>(ab)) menu.addItem(1306,"Wave editor / warp markers...");
+            PopupMenu stretchMenu;
+            auto modes=te::TimeStretcher::getPossibleModes(s.engine,true);
+            auto curMode=te::TimeStretcher::getNameOfMode(ab->getTimeStretchMode());
+            for(int i=0;i<modes.size();++i) stretchMenu.addItem(1400+i,modes[i],true,modes[i]==curMode);
+            menu.addSubMenu("Time-stretch mode",stretchMenu);
+            if(std::abs(ab->getSpeedRatio()-1.0)>0.01) menu.addItem(1304,"Reset stretch (1.0x)");
+            menu.addItem(1301,"Normalize source to 0 dBFS",ab->canHaveEffects(),findClipEffect(*ab,te::ClipEffect::EffectType::normalise).isValid());
+            menu.addItem(1305,"Reverse source",ab->canHaveEffects(),findClipEffect(*ab,te::ClipEffect::EffectType::reverse).isValid());
+        }
         menu.addSeparator();menuCommand(menu,8,"Delete clip");present(std::move(menu),anchor);
     }
 public:
@@ -1769,7 +1802,7 @@ public:
     void constrainAllSecondaryWindows() const {
         for(auto* w:std::initializer_list<DocumentWindow*>{
                 mixerWindow.get(),rackWindow.get(),automationWindow.get(),
-                pianoWindow.get(),historyWindow.get(),
+                pianoWindow.get(),waveWindow.get(),patternWindow.get(),historyWindow.get(),
                 inspectorWindow.get(),browserWindow.get()})
             constrainWindowToWorkspace(w);
         for(auto* w:windows) constrainWindowToWorkspace(w);
@@ -1852,7 +1885,7 @@ private:
         constrainWindowToWorkspace(mixerWindow.get());
         mixerWindow->setVisible(true);mixerWindow->toFront(true);
     }
-    void closeEditors() { automationWindow.reset();pianoWindow.reset();windows.clear(); }
+    void closeEditors() { automationWindow.reset();pianoWindow.reset();waveWindow.reset();patternWindow.reset();windows.clear(); }
     void detachSessionUI() {browser.stopPreview();rackWindow.reset();s.selectedAutomation={};historyWindow.reset();closeEditors();pluginButtons.clear();bypassButtons.clear();removeButtons.clear();mixer.clear();timeline.reset();s.selectedClip=nullptr;}
     void saveLocalPreset(te::Plugin& plugin) {
         auto folder=browser.presetFolder();
@@ -1945,6 +1978,7 @@ private:
         syncing=false;layoutArrangement();layoutInspector();refresh();
     }
     void offerRecovery() {
+        if(s.file.getFileNameWithoutExtension().equalsIgnoreCase("Untitled")) return;
         auto recovery=te::EditFileOperations::getTempVersionOfEditFile(s.file);
         if(!recovery.existsAsFile() || (s.file.existsAsFile() && recovery.getLastModificationTime()<=s.file.getLastModificationTime())) return;
         AlertWindow::showAsync(MessageBoxOptions().withTitle("Recover unsaved session?").withMessage("An autosave is available for "+s.file.getFileName()+". The saved project will be preserved until you save.").withButton("Recover",1).withButton("Keep saved project",0),
@@ -2247,12 +2281,49 @@ private:
             constrainWindowToWorkspace(pianoWindow.get());
         }
     }
+    void openWave() {
+        if(auto* wave=dynamic_cast<te::WaveAudioClip*>(s.selectedClip.get())) {
+            if(waveWindow)
+                if(auto* editor=dynamic_cast<WaveEditor*>(waveWindow->getContentComponent());editor && editor->editsClip(wave)) {
+                    constrainWindowToWorkspace(waveWindow.get());
+                    waveWindow->setVisible(true);waveWindow->toFront(true);return;
+                }
+            waveWindow.reset();
+            struct Closeable : DocumentWindow {
+                Closeable(Component* c):DocumentWindow("MiniDAW / Wave editor",panel,closeButton) {setUsingNativeTitleBar(true);setContentOwned(c,true);setResizable(true,false);setResizeLimits(640,300,2000,1200);centreWithSize(960,420);setVisible(true);}
+                void closeButtonPressed() override {setVisible(false);}
+            };
+            auto* ed=new WaveEditor(s,*wave);ed->changed=[this] {timeline.repaint();};
+            waveWindow=std::make_unique<Closeable>(ed);
+            constrainWindowToWorkspace(waveWindow.get());
+        }
+    }
+    void openChannelRack() {
+        if(patternWindow) {
+            if(auto* rack=dynamic_cast<ChannelRack*>(patternWindow->getContentComponent()))
+                rack->syncFromSession();
+            constrainWindowToWorkspace(patternWindow.get());
+            patternWindow->setVisible(true);patternWindow->toFront(true);return;
+        }
+        struct Closeable : DocumentWindow {
+            Closeable(Component* c):DocumentWindow("MiniDAW / Channel Rack",panel,closeButton) {setUsingNativeTitleBar(true);setContentOwned(c,true);setResizable(true,false);setResizeLimits(680,260,2000,1200);centreWithSize(920,420);setVisible(true);}
+            void closeButtonPressed() override {setVisible(false);}
+        };
+        auto* rack=new ChannelRack(s);
+        rack->changed=[this] {refresh();};
+        rack->openPianoRoll=[this] {openPiano();};
+        patternWindow=std::make_unique<Closeable>(rack);
+        constrainWindowToWorkspace(patternWindow.get());
+    }
     void openPlugin(te::Plugin::Ptr p) {
         for(auto* w:windows) if(w->plugin==p) {constrainWindowToWorkspace(w);w->setVisible(true);w->toFront(true);return;}
         std::unique_ptr<Component> editor;
         if(auto* external=dynamic_cast<te::ExternalPlugin*>(p.get())) if(auto* instance=external->getAudioPluginInstance()) {
             editor.reset(instance->createEditorAndMakeActive());
             if(!editor) editor=std::make_unique<GenericAudioProcessorEditor>(*instance);
+        }
+        if(auto* eq=dynamic_cast<te::EqualiserPlugin*>(p.get())) {
+            editor=std::make_unique<EqualiserEditor>(*eq);
         }
         if(auto* sampler=dynamic_cast<te::SamplerPlugin*>(p.get())) {
             chooser=std::make_unique<FileChooser>("Load sample (root note C4 / MIDI 60)",chooserFolder,"*.wav;*.flac;*.aif;*.ogg");

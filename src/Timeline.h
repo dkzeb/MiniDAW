@@ -180,7 +180,7 @@ public:
     int gridDivisions=4;
     Array<te::Clip*> selectedClips;
     Array<ValueTree> selectedAutos;
-    std::function<void()> changed,editMidi,editAutomation,clipMenu;
+    std::function<void()> changed,editMidi,editWave,editAutomation,clipMenu;
     std::function<void(int)> trackCommand;
     std::function<void(const String&,const String&,int,double)> pluginDropped;
     explicit Timeline(Session& session):s(session) {
@@ -620,7 +620,9 @@ public:
         }
         if(s.selectedAutomation.isValid()) {if(editAutomation) editAutomation();return;}
         if(!s.selectedClip) {s.edit->getUndoManager().beginNewTransaction("New MIDI clip");s.edit->getTransport().setPosition(tp(snapped(xToTime(e.x))));s.newMidiClip();}
-        if(dynamic_cast<te::MidiClip*>(s.selectedClip.get()) && editMidi) editMidi();if(changed) changed();
+        if(dynamic_cast<te::MidiClip*>(s.selectedClip.get()) && editMidi) editMidi();
+        else if(dynamic_cast<te::WaveAudioClip*>(s.selectedClip.get()) && editWave) editWave();
+        if(changed) changed();
     }
     void mouseWheelMove(const MouseEvent& e,const MouseWheelDetails& w) override {
         if(e.mods.isCtrlDown() && e.mods.isShiftDown()) {

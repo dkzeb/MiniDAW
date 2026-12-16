@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(MiniDAW VERSION 0.3.3 LANGUAGES C CXX)
+project(MiniDAW VERSION 0.4.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(TE_ADD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -17,12 +17,22 @@ add_custom_target(MiniDAWFactorySounds ALL DEPENDS "${MINIDAW_FACTORY_DIR}/gener
 add_dependencies(MiniDAW MiniDAWFactorySounds)
 set_property(SOURCE src/Main.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     MINIDAW_VERSION="${PROJECT_VERSION}" MINIDAW_BUILD_SOUNDS="${MINIDAW_FACTORY_DIR}")
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(RUBBERBAND REQUIRED IMPORTED_TARGET rubberband)
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/stretch-include/rubberband")
+file(CREATE_LINK "/usr/include/rubberband" "${CMAKE_CURRENT_BINARY_DIR}/stretch-include/rubberband/rubberband" SYMBOLIC)
+target_include_directories(MiniDAW PRIVATE
+    "${CMAKE_CURRENT_BINARY_DIR}/stretch-include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/signalsmith-stretch/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/signalsmith-linear/include")
 target_compile_definitions(MiniDAW PRIVATE
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
     JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_LV2=1
     TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1
+    TRACKTION_ENABLE_TIMESTRETCH_RUBBERBAND=1
+    TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1
     TRACKTION_AIR_WINDOWS=0)
-target_link_libraries(MiniDAW PRIVATE tracktion::tracktion_engine tracktion::tracktion_graph tracktion::tracktion_core juce::juce_audio_utils atomic)
+target_link_libraries(MiniDAW PRIVATE tracktion::tracktion_engine tracktion::tracktion_graph tracktion::tracktion_core juce::juce_audio_utils PkgConfig::RUBBERBAND atomic)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     target_compile_options(MiniDAW PRIVATE -march=x86-64 -mtune=generic)
     set(MINIDAW_STARTUP_DIR "" CACHE PATH "Optional directory with generic x86-64 glibc startup objects")
@@ -35,8 +45,8 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
 endif()
 install(TARGETS MiniDAW RUNTIME DESTINATION bin)
 install(DIRECTORY "${MINIDAW_FACTORY_DIR}/" DESTINATION share/minidaw/Sounds PATTERN "*.stamp" EXCLUDE)
-install(FILES packaging/minidaw-playlist.desktop DESTINATION share/applications)
-install(FILES packaging/minidaw-playlist.svg DESTINATION share/icons/hicolor/scalable/apps)
+install(FILES packaging/minidaw.desktop DESTINATION share/applications)
+install(FILES packaging/minidaw.svg DESTINATION share/icons/hicolor/scalable/apps)
 
 # JACK is implemented only in this JUCE translation unit; its public API/ABI
 # does not depend on JUCE_JACK. Keep backend-only flags local to that unit.
