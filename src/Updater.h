@@ -78,7 +78,6 @@ public:
         auto tempDir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("minidaw-update");
         tempDir.createDirectory();
         auto script = tempDir.getChildFile("update.ps1");
-        auto pid = juce::String((int)juce::SystemStats::getCurrentProcessId());
         auto zipName = "MiniDAW-" + ver + "-windows-x64.zip";
         juce::String ps;
         ps << "$ErrorActionPreference = 'Stop'\n"
@@ -95,7 +94,7 @@ public:
            << "$stage = Join-Path $tmp 'stage'\n"
            << "if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }\n"
            << "Expand-Archive -Path $zip -DestinationPath $stage -Force\n"
-           << "Wait-Process -Id " << pid << " -ErrorAction SilentlyContinue\n"
+           << "Get-Process -Name 'MiniDAW' -ErrorAction SilentlyContinue | Wait-Process -ErrorAction SilentlyContinue\n"
            << "Copy-Item -Path \"$stage\\*\" -Destination $dest -Recurse -Force\n"
            << "Start-Process (Join-Path $dest 'bin\\MiniDAW.exe')\n";
         script.replaceWithText(ps);
