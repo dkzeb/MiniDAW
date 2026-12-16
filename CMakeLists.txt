@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(MiniDAW VERSION 0.4.1 LANGUAGES C CXX)
+project(MiniDAW VERSION 0.4.2 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(TE_ADD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -17,32 +17,39 @@ add_custom_target(MiniDAWFactorySounds ALL DEPENDS "${MINIDAW_FACTORY_DIR}/gener
 add_dependencies(MiniDAW MiniDAWFactorySounds)
 set_property(SOURCE src/Main.cpp APPEND PROPERTY COMPILE_DEFINITIONS
     MINIDAW_VERSION="${PROJECT_VERSION}" MINIDAW_BUILD_SOUNDS="${MINIDAW_FACTORY_DIR}")
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(RUBBERBAND REQUIRED IMPORTED_TARGET rubberband)
-set(MINIDAW_RUBBERBAND_INCLUDE "/usr/include/rubberband")
-if(RUBBERBAND_INCLUDE_DIRS)
-    list(GET RUBBERBAND_INCLUDE_DIRS 0 _rb_inc)
-    if(EXISTS "${_rb_inc}/rubberband/RubberBandStretcher.h")
-        set(MINIDAW_RUBBERBAND_INCLUDE "${_rb_inc}/rubberband")
-    elseif(EXISTS "${_rb_inc}/RubberBandStretcher.h")
-        set(MINIDAW_RUBBERBAND_INCLUDE "${_rb_inc}")
-    endif()
-endif()
-file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/stretch-include/rubberband")
-file(CREATE_LINK "${MINIDAW_RUBBERBAND_INCLUDE}" "${CMAKE_CURRENT_BINARY_DIR}/stretch-include/rubberband/rubberband" SYMBOLIC)
 target_include_directories(MiniDAW PRIVATE
-    "${CMAKE_CURRENT_BINARY_DIR}/stretch-include"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/signalsmith-stretch/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/signalsmith-linear/include")
 target_compile_definitions(MiniDAW PRIVATE
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
     JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_LV2=1
     TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1
-    TRACKTION_ENABLE_TIMESTRETCH_RUBBERBAND=1
     TRACKTION_ENABLE_TIMESTRETCH_SIGNALSMITH=1
     TRACKTION_AIR_WINDOWS=0)
-target_link_libraries(MiniDAW PRIVATE tracktion::tracktion_engine tracktion::tracktion_graph tracktion::tracktion_core juce::juce_audio_utils PkgConfig::RUBBERBAND atomic)
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+target_link_libraries(MiniDAW PRIVATE tracktion::tracktion_engine tracktion::tracktion_graph tracktion::tracktion_core juce::juce_audio_utils)
+
+if(UNIX AND NOT APPLE)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(RUBBERBAND REQUIRED IMPORTED_TARGET rubberband)
+    set(MINIDAW_RUBBERBAND_INCLUDE "/usr/include/rubberband")
+    if(RUBBERBAND_INCLUDE_DIRS)
+        list(GET RUBBERBAND_INCLUDE_DIRS 0 _rb_inc)
+        if(EXISTS "${_rb_inc}/rubberband/RubberBandStretcher.h")
+            set(MINIDAW_RUBBERBAND_INCLUDE "${_rb_inc}/rubberband")
+        elseif(EXISTS "${_rb_inc}/RubberBandStretcher.h")
+            set(MINIDAW_RUBBERBAND_INCLUDE "${_rb_inc}")
+        endif()
+    endif()
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/stretch-include/rubberband")
+    file(CREATE_LINK "${MINIDAW_RUBBERBAND_INCLUDE}" "${CMAKE_CURRENT_BINARY_DIR}/stretch-include/rubberband/rubberband" SYMBOLIC)
+    target_include_directories(MiniDAW PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/stretch-include")
+    target_compile_definitions(MiniDAW PRIVATE TRACKTION_ENABLE_TIMESTRETCH_RUBBERBAND=1)
+    target_link_libraries(MiniDAW PRIVATE PkgConfig::RUBBERBAND atomic)
+endif()
+
+if(MSVC)
+    target_compile_options(MiniDAW PRIVATE /utf-8 /bigobj)
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
     target_compile_options(MiniDAW PRIVATE -march=x86-64 -mtune=generic)
     set(MINIDAW_STARTUP_DIR "" CACHE PATH "Optional directory with generic x86-64 glibc startup objects")
     if(MINIDAW_STARTUP_DIR)
@@ -54,11 +61,13 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
 endif()
 install(TARGETS MiniDAW RUNTIME DESTINATION bin)
 install(DIRECTORY "${MINIDAW_FACTORY_DIR}/" DESTINATION share/minidaw/Sounds PATTERN "*.stamp" EXCLUDE)
-install(FILES packaging/minidaw.desktop DESTINATION share/applications)
-install(FILES packaging/minidaw.svg DESTINATION share/icons/hicolor/scalable/apps)
+if(UNIX AND NOT APPLE)
+    install(FILES packaging/minidaw.desktop DESTINATION share/applications)
+    install(FILES packaging/minidaw.svg DESTINATION share/icons/hicolor/scalable/apps)
 
-# JACK is implemented only in this JUCE translation unit; its public API/ABI
-# does not depend on JUCE_JACK. Keep backend-only flags local to that unit.
-set_source_files_properties(
-    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/tracktion_engine/modules/juce/modules/juce_audio_devices/juce_audio_devices.cpp"
-    PROPERTIES COMPILE_DEFINITIONS "JUCE_JACK=1;JUCE_JACK_CLIENT_NAME=\"MiniDAW\"")
+    # JACK is implemented only in this JUCE translation unit; its public API/ABI
+    # does not depend on JUCE_JACK. Keep backend-only flags local to that unit.
+    set_source_files_properties(
+        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/tracktion_engine/modules/juce/modules/juce_audio_devices/juce_audio_devices.cpp"
+        PROPERTIES COMPILE_DEFINITIONS "JUCE_JACK=1;JUCE_JACK_CLIENT_NAME=\"MiniDAW\"")
+endif()

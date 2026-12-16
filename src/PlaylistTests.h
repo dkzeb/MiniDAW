@@ -184,11 +184,13 @@ static bool runPlaylistTests(Session& s,const File& dir) {
     ok &= check(audible && !synced && !s.edit->getTransport().isPlaying(),"browser preview source renders audibly in its own edit");
 
     const auto stretchModes=te::TimeStretcher::getPossibleModes(s.engine,true);
-    ok &= check(te::TimeStretcher::checkModeIsAvailable(te::TimeStretcher::rubberbandMelodic)==te::TimeStretcher::rubberbandMelodic
-                && te::TimeStretcher::checkModeIsAvailable(te::TimeStretcher::signalsmithDefault)==te::TimeStretcher::signalsmithDefault
-                && stretchModes.contains(te::TimeStretcher::getNameOfMode(te::TimeStretcher::rubberbandMelodic))
-                && stretchModes.contains(te::TimeStretcher::getNameOfMode(te::TimeStretcher::signalsmithDefault)),
-                "Rubber Band and Signalsmith Stretch modes are available");
+    bool stretchOk=te::TimeStretcher::checkModeIsAvailable(te::TimeStretcher::signalsmithDefault)==te::TimeStretcher::signalsmithDefault
+                   && stretchModes.contains(te::TimeStretcher::getNameOfMode(te::TimeStretcher::signalsmithDefault));
+   #if TRACKTION_ENABLE_TIMESTRETCH_RUBBERBAND
+    stretchOk &= te::TimeStretcher::checkModeIsAvailable(te::TimeStretcher::rubberbandMelodic)==te::TimeStretcher::rubberbandMelodic
+              && stretchModes.contains(te::TimeStretcher::getNameOfMode(te::TimeStretcher::rubberbandMelodic));
+   #endif
+    ok &= check(stretchOk,"Time-stretch modes are available");
 
     bool stemOk=false;
     if(auto* stemTrack=te::getAudioTracks(*s.edit).getFirst()) {
