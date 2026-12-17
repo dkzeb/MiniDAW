@@ -1,0 +1,81 @@
+#pragma once
+
+namespace minidaw {
+
+// Typed command identifiers replacing magic numbers in menu dispatch.
+enum CommandId : int {
+    // Action table commands (1-based menu IDs map to ActionIndex + 1)
+    cmdNewProject = 1,
+    cmdOpenProject,
+    cmdSaveProject,
+    cmdImportMedia,
+    cmdAddAudioTrack,
+    cmdAddInstrumentTrack,
+    cmdNewMidiClip,
+    cmdSplitClip,
+    cmdDeleteClip,
+    cmdUndo,
+    cmdRedo,
+    cmdExportWav,
+    cmdAudioSettings,
+    cmdScanPlugins,
+    cmdInsertPlugin,
+    cmdLoopSelection,
+    cmdFreezeThaw,
+    cmdExportMidi,
+    cmdZoomIn,
+    cmdZoomOut,
+    cmdCreateSendBus,
+    cmdAutomationMenu,
+    cmdClipFades,
+    cmdRefreshIO,
+    cmdOutputRouting,
+    cmdDeleteTrack,
+    cmdHistory,
+    cmdAddLane,
+    cmdAutomationClip,
+    cmdDuplicateClip,
+    cmdCopyClip,
+    cmdPasteClip,
+    cmdSelectAllClips,
+    cmdInstrumentRack,
+    cmdMixerBus,
+
+    // View / window commands
+    cmdShowMixer = 1001,
+    cmdOpenPiano = 1002,
+    cmdFocusArrangement = 1003,
+    cmdToggleFullscreen = 1004,
+    cmdToggleMonoInputs = 1005,
+    cmdOpenChannelRack = 1006,
+
+    // Clip / lane / automation commands
+    cmdOpenAutomation = 1100,
+    cmdRouteSource = 1101,
+    cmdRenameLane = 1102,
+    cmdRetargetAutomation = 1103,
+
+    // Docking commands
+    cmdToggleBrowser = 1201,
+    cmdDockBrowser = 1202,
+    cmdFloatBrowser = 1203,
+    cmdFloatInspector = 1204,
+    cmdDockInspector = 1205,
+
+    // Clip effects / tools / help / export
+    cmdNormaliseClip = 1301,
+    cmdMidiNoteTools = 1302,
+    cmdUserGuide = 1303,
+    cmdResetStretch = 1304,
+    cmdReverseClip = 1305,
+    cmdOpenWaveEditor = 1306,
+    cmdExportStems = 1307,
+    cmdCheckUpdates = 1308,
+    cmdVersionInfo = 1309,
+
+    // Time-stretch mode range [1400, 1420)
+    cmdTimeStretchBase = 1400,
+    cmdTimeStretchEnd = 1420
+};
+
+} // namespace minidaw

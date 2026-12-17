@@ -1,0 +1,87 @@
+#include "ui/panels/SourceRack.h"
+#include "engine/Session.h"
+#include "ui/theme/Theme.h"
+
+namespace minidaw {
+
+using namespace juce;
+
+SourceRack::SourceRack(Session& session) : s(session) {
+    for (auto* c : std::initializer_list<Component*>{ &list, &instrument, &audio, &bus })
+        addAndMakeVisible(c);
+    list.setRowHeight(58);
+    instrument.onClick = [this] {
+        s.edit->getUndoManager().beginNewTransaction("Add instrument source");
+        s.addTrack(true);
+        if (changed) changed();
+        refresh();
+    };
+    audio.onClick = [this] {
+        s.edit->getUndoManager().beginNewTransaction("Add audio source");
+        s.addTrack(false);
+        if (changed) changed();
+        refresh();
+    };
+    bus.onClick = [this] {
+        s.edit->getUndoManager().beginNewTransaction("Add mixer bus");
+        s.addBus();
+        if (changed) changed();
+        refresh();
+    };
+    setSize(600, 380);
+}
+
+SourceRack::~SourceRack() {
+    list.setModel(nullptr);
+}
+
+void SourceRack::refresh() {
+    list.updateContent();
+    list.repaint();
+}
+
+void SourceRack::paint(Graphics& g) {
+    g.fillAll(Palette::bg);
+    g.setColour(Palette::ink.withAlpha(.6f));
+    g.setFont(11.0f);
+    g.drawText("Select a source for new MIDI/audio clips. Double-click an instrument to open its editor.",
+               12, 4, getWidth() - 24, 29, Justification::centredLeft);
+}
+
+void SourceRack::resized() {
+    instrument.setBounds(12, 40, 130, 28);
+    audio.setBounds(150, 40, 140, 28);
+    bus.setBounds(298, 40, 130, 28);
+    list.setBounds(10, 80, getWidth() - 20, getHeight() - 90);
+}
+
+int SourceRack::getNumRows() {
+    return te::getAudioTracks(*s.edit).size();
+}
+
+void SourceRack::paintListBoxItem(int index, Graphics& g, int width, int height, bool highlighted) {
+    auto tracks = te::getAudioTracks(*s.edit);
+    if (!isPositiveAndBelow(index, tracks.size())) return;
+    auto* track = tracks[index];
+    bool synth = false;
+    for (auto* p : track->pluginList.getPlugins()) synth |= p->isSynth();
+    g.fillAll(highlighted ? Colour(0xff304c58) : Palette::panel);
+    g.setColour(synth ? Colour(0xff7fb7e7) : track->state["minidawRole"].toString() == "bus" ? Colour(0xffdbaa70) : Palette::accent);
+    g.setFont(13.0f);
+    g.drawText(String(index + 1).paddedLeft('0', 2) + "  " + track->getName(), 10, 3, width - 20, 25, Justification::centredLeft);
+    g.setColour(Palette::ink.withAlpha(.6f));
+    g.setFont(11.0f);
+    g.drawText((synth ? "Instrument" : track->state["minidawRole"].toString() == "bus" ? "Mixer bus" : "Audio source")
+                   + String("  \xe2\x86\x92  ") + track->getOutput().getOutputName(),
+               10, 29, width - 20, height - 30, Justification::centredLeft);
+}
+
+void SourceRack::selectedRowsChanged(int index) {
+    if (index >= 0 && selected) selected(index);
+}
+
+void SourceRack::listBoxItemDoubleClicked(int index, const MouseEvent&) {
+    if (editInstrument) editInstrument(index);
+}
+
+} // namespace minidaw

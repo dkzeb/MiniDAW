@@ -1,6 +1,6 @@
 # Local checkout recipe. Run scripts/bootstrap.sh first, then cd packaging && makepkg.
 pkgname=minidaw
-pkgver=0.4.3
+pkgver=0.5.0
 pkgrel=1
 pkgdesc='MiniDAW - native audio, MIDI and automation workstation (alpha)'
 conflicts=('minidaw-playlist')
