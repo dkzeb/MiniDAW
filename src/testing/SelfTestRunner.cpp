@@ -707,15 +707,22 @@ bool SelfTestRunner::runAll(Session& s, const File& dir) {
                 }
             }
 
-            // PanelWindow always-on-top pin toggle
+            // PanelWindow always-on-top pin toggle (requires a display server on Linux)
             {
-                Component dummy;
-                PanelWindow pw("Test Pin Window", dummy, 200, 120, 120, 80, 400, 300, DocumentWindow::closeButton, false);
-                pw.setPinned(true);
-                const bool pinnedOn = pw.isPinned() && pw.isAlwaysOnTop();
-                pw.setPinned(false);
-                const bool pinnedOff = !pw.isPinned() && !pw.isAlwaysOnTop();
-                ok &= check(pinnedOn && pinnedOff, "PanelWindow always-on-top toggle updates window state");
+               #if JUCE_LINUX
+                const bool hasDisplay = std::getenv("DISPLAY") != nullptr || std::getenv("WAYLAND_DISPLAY") != nullptr;
+               #else
+                const bool hasDisplay = true;
+               #endif
+                if (hasDisplay) {
+                    Component dummy;
+                    PanelWindow pw("Test Pin Window", dummy, 200, 120, 120, 80, 400, 300, DocumentWindow::closeButton, false);
+                    pw.setPinned(true);
+                    const bool pinnedOn = pw.isPinned() && pw.isAlwaysOnTop();
+                    pw.setPinned(false);
+                    const bool pinnedOff = !pw.isPinned() && !pw.isAlwaysOnTop();
+                    ok &= check(pinnedOn && pinnedOff, "PanelWindow always-on-top toggle updates window state");
+                }
             }
 
             const auto savedFile = dir.getChildFile("NamedSong").getChildFile("NamedSong.tracktionedit");
