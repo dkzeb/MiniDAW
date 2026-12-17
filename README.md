@@ -4,7 +4,7 @@ A lightweight, native Linux DAW written in C++20 for **CachyOS** and low-power o
 
 MiniDAW focuses on reliable recording, bounded memory usage, and meeting audio callback deadlines rather than heavy visual effects.
 
-**Status: development alpha (`v0.4.3`).** Native Arch/CachyOS packages (`minidaw`) and Windows x64 portable builds (`MiniDAW-windows-x64.zip`) are published via GitHub Releases with a built-in Linux updater (`minidaw-update`). Audio/UI acceptance has been verified on a second CachyOS machine, while physical MIDI hardware testing and extended legacy-hardware benchmarks remain open.
+**Status: development alpha (`v0.5.0`).** Native Arch/CachyOS packages (`minidaw`) and Windows x64 portable builds (`MiniDAW-windows-x64.zip`) are published via GitHub Releases with a built-in Linux updater (`minidaw-update`). Audio/UI acceptance has been verified on a second CachyOS machine, while physical MIDI hardware testing and extended legacy-hardware benchmarks remain open.
 
 ## Installation & Updates (Arch / CachyOS)
 
@@ -22,7 +22,7 @@ Build from source (requires CMake, Ninja, Python, `rubberband`, `alsa-lib`, `fre
 ./build/MiniDAW_artefacts/Release/MiniDAW
 ```
 
-## Implemented in `0.4.3`
+## Implemented in `0.5.0`
 
 - **Playlist / Arrangement (`F5`)**: Track-based timeline with dockable browser and track inspector, WAV waveforms, MIDI preview, nondestructive move, trim, split, fades, clip gain handle, interactive loop In/Out active region (`I`/`O`/`L` or ruler drag), multi-clip context actions, `Shift+drag` / `Ctrl+D` duplicate, `Ctrl+C`/`Ctrl+V` copy/paste, `Ctrl+A` select all, and adjustable snap.
 - **Channel Rack / Sequence Pattern (`Step` / `F8`)**: FL-inspired 16/32-step sequencer with per-channel sample loading (`SamplerPlugin`), `+ New` and `Clone` pattern variations sharing the kit's sample bank, and direct handoff to Piano Roll.
