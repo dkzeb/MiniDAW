@@ -147,7 +147,8 @@ private:
     juce::Slider gain { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::Slider pan { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::ToggleButton arm { "Arm" }, monitor { "Mon" }, mute { "Mute" }, solo { "Solo" };
-    juce::ComboBox inputs, sourceSelector;
+    juce::Label mixerRouteLabel { {}, "MIXER" };
+    juce::ComboBox inputs, sourceSelector, mixerRouteBox;
     juce::TextEditor trackName;
     juce::TextButton trackTools { "..." };
     juce::TextButton eqBtn { "EQ" }, compBtn { "Comp" }, delayBtn { "Delay" }, reverbBtn { "Reverb" };

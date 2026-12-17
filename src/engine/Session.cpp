@@ -82,7 +82,8 @@ bool Session::open(const File& f) {
         message = "Cannot create project directory";
         return false;
     }
-    auto candidate = f.existsAsFile() ? te::loadEditFromFile(engine, f) : te::createEmptyEdit(engine, f);
+    const bool isNew = !f.existsAsFile();
+    auto candidate = isNew ? te::createEmptyEdit(engine, f) : te::loadEditFromFile(engine, f);
     if (!candidate) {
         message = "Project could not be opened; previous session preserved";
         return false;
@@ -95,14 +96,18 @@ bool Session::open(const File& f) {
     file = f;
     edit->editFileRetriever = [f] { return f; };
     edit->filePathResolver = [f](const String& path) { return f.getParentDirectory().getChildFile(path); };
-    if (!f.existsAsFile() && !save()) return false;
+    if (isNew && !save()) return false;
     edit->playInStopEnabled = true;
     selectedTrack = 0;
     selectedLane = 0;
     playlist = std::make_unique<PlaylistModel>(*edit);
     if (te::getAudioTracks(*edit).isEmpty()) addTrack(false);
+    if (isNew) {
+        ensureDefaultMixerChannels(4);
+        selectedTrack = 0;
+        edit->getTransport().setLoopRange({ tp(0), tp(8) });
+    }
     enableInputs();
-    if (!f.existsAsFile()) edit->getTransport().setLoopRange({ tp(0), tp(8) });
     if (!isUntitled())
         engine.getPropertyStorage().getPropertiesFile().setValue("lastProject", f.getFullPathName());
     playlist->ensureMediaLanes(nullptr);
@@ -365,11 +370,146 @@ void Session::addTrack(bool midi) {
 }
 
 void Session::addBus() {
-    auto count = te::getAudioTracks(*edit).size();
-    edit->ensureNumberOfAudioTracks(count + 1);
-    selectedTrack = count;
-    track()->setName("Mixer bus " + String(count + 1));
-    track()->state.setProperty("minidawRole", "bus", &edit->getUndoManager());
+    addMixerChannel();
+}
+
+bool Session::isMixerChannel(const te::AudioTrack* t) {
+    if (!t) return false;
+    const auto role = t->state["minidawRole"].toString();
+    return role == "mixer" || role == "bus" || role == "send";
+}
+
+bool Session::isSendChannel(const te::AudioTrack* t) {
+    if (!t) return false;
+    if (t->state["minidawRole"].toString() == "send") return true;
+    for (auto* p : t->pluginList.getPlugins())
+        if (dynamic_cast<te::AuxReturnPlugin*>(p)) return true;
+    return false;
+}
+
+String Session::mixerDock(const te::AudioTrack& t) {
+    const auto d = t.state["minidawMixerDock"].toString();
+    if (d == "left" || d == "center" || d == "right") return d;
+    return isSendChannel(&t) ? "right" : "center";
+}
+
+void Session::setMixerDock(te::AudioTrack& t, const String& dock, UndoManager* um) {
+    t.state.setProperty("minidawMixerDock", dock, um);
+}
+
+String Session::mixerGroup(const te::AudioTrack& t) {
+    return t.state["minidawMixerGroup"].toString();
+}
+
+void Session::setMixerGroup(te::AudioTrack& t, const String& group, UndoManager* um) {
+    if (group.trim().isEmpty())
+        t.state.removeProperty("minidawMixerGroup", um);
+    else
+        t.state.setProperty("minidawMixerGroup", group.trim(), um);
+}
+
+Array<te::AudioTrack*> Session::mixerChannels() const {
+    Array<te::AudioTrack*> out;
+    if (!edit) return out;
+    for (auto* t : te::getAudioTracks(*edit))
+        if (isMixerChannel(t)) out.add(t);
+    return out;
+}
+
+te::AudioTrack* Session::addMixerChannel(const String& name, const String& dock) {
+    if (!edit) return nullptr;
+    auto tracks = te::getAudioTracks(*edit);
+    int insertNum = 1;
+    for (auto* t : tracks)
+        if (isMixerChannel(t) && !isSendChannel(t)) ++insertNum;
+    const int idx = tracks.size();
+    edit->ensureNumberOfAudioTracks(idx + 1);
+    auto* created = te::getAudioTracks(*edit)[idx];
+    if (!created) return nullptr;
+    auto* um = &edit->getUndoManager();
+    created->setName(name.isNotEmpty() ? name : "Insert " + String(insertNum));
+    created->state.setProperty("minidawRole", "mixer", um);
+    created->state.setProperty("minidawMixerDock", dock, um);
+    selectedTrack = idx;
+    return created;
+}
+
+te::AudioTrack* Session::addSendChannel(const String& name) {
+    if (!edit) return nullptr;
+    int bus = 0;
+    int sendNum = 1;
+    for (auto* t : te::getAudioTracks(*edit)) {
+        if (isSendChannel(t)) ++sendNum;
+        for (auto* p : t->pluginList.getPlugins())
+            if (auto* r = dynamic_cast<te::AuxReturnPlugin*>(p))
+                bus = jmax(bus, r->busNumber.get() + 1);
+    }
+    if (bus >= 32) {
+        message = "Maximum 32 aux send buses";
+        return nullptr;
+    }
+    auto ret = edit->getPluginCache().createNewPlugin(te::AuxReturnPlugin::xmlTypeName, {});
+    if (!ret) return nullptr;
+    dynamic_cast<te::AuxReturnPlugin*>(ret.get())->busNumber = bus;
+
+    const int idx = te::getAudioTracks(*edit).size();
+    edit->ensureNumberOfAudioTracks(idx + 1);
+    auto* created = te::getAudioTracks(*edit)[idx];
+    if (!created) return nullptr;
+    auto* um = &edit->getUndoManager();
+    created->setName(name.isNotEmpty() ? name : "Send " + String(sendNum));
+    created->state.setProperty("minidawRole", "send", um);
+    created->state.setProperty("minidawMixerDock", "right", um);
+    created->pluginList.insertPlugin(ret, 0, nullptr);
+    selectedTrack = idx;
+    return created;
+}
+
+bool Session::routeSend(te::AudioTrack& source, te::AudioTrack& sendChannel, float gainDb) {
+    if (!edit || &source == &sendChannel) return false;
+    int bus = -1;
+    for (auto* p : sendChannel.pluginList.getPlugins())
+        if (auto* r = dynamic_cast<te::AuxReturnPlugin*>(p)) { bus = r->busNumber.get(); break; }
+    if (bus < 0) return false;
+    for (auto* p : source.pluginList.getPlugins()) {
+        if (auto* sPlug = dynamic_cast<te::AuxSendPlugin*>(p); sPlug && sPlug->busNumber.get() == bus) {
+            sPlug->setGainDb(gainDb);
+            return true;
+        }
+    }
+    auto send = edit->getPluginCache().createNewPlugin(te::AuxSendPlugin::xmlTypeName, {});
+    if (!send) return false;
+    auto* aux = dynamic_cast<te::AuxSendPlugin*>(send.get());
+    aux->busNumber = bus;
+    aux->setGainDb(gainDb);
+    const int insertPos = source.pluginList.indexOf(source.getVolumePlugin()) + 1;
+    source.pluginList.insertPlugin(send, jmax(0, insertPos), nullptr);
+    return true;
+}
+
+void Session::assignToMixerChannel(te::AudioTrack& source, te::AudioTrack* mixerChannel) {
+    if (mixerChannel == nullptr || mixerChannel == &source || mixerChannel->getOutput().feedsInto(&source)) {
+        source.getOutput().setOutputToDefaultDevice(false);
+        return;
+    }
+    source.getOutput().setOutputToTrack(mixerChannel);
+}
+
+int Session::assignedSourceCount(const te::AudioTrack& mixerChannel) const {
+    if (!edit) return 0;
+    int count = 0;
+    for (auto* t : te::getAudioTracks(*edit))
+        if (t != &mixerChannel && t->getOutput().getDestinationTrack() == &mixerChannel)
+            ++count;
+    return count;
+}
+
+void Session::ensureDefaultMixerChannels(int count) {
+    if (!edit || !mixerChannels().isEmpty()) return;
+    const int prevSelected = selectedTrack;
+    for (int i = 0; i < count; ++i)
+        addMixerChannel("Insert " + String(i + 1), "center");
+    selectedTrack = prevSelected;
 }
 
 void Session::setMeterAt(te::BeatPosition beat, const String& signature) {
@@ -529,7 +669,7 @@ bool Session::importFile(const File& source) {
 
 void Session::ensureMidiSource() {
     auto usable = [](te::AudioTrack* t) {
-        if (!t) return false;
+        if (!t || isMixerChannel(t)) return false;
         for (auto* p : t->pluginList.getPlugins())
             if (p->isSynth()) return true;
         auto* device = t->getOutput().getOutputDevice(true);
@@ -546,7 +686,7 @@ void Session::ensureMidiSource() {
 
 void Session::ensureAudioSource() {
     auto usable = [](te::AudioTrack* t) {
-        if (!t) return false;
+        if (!t || isMixerChannel(t)) return false;
         for (auto* p : t->pluginList.getPlugins())
             if (p->isSynth() && !p->takesAudioInput()) return false;
         return true;
@@ -554,7 +694,7 @@ void Session::ensureAudioSource() {
     if (usable(track())) return;
     auto tracks = te::getAudioTracks(*edit);
     for (int i = 0; i < tracks.size(); ++i)
-        if (usable(tracks[i]) && tracks[i]->state["minidawRole"].toString() != "bus") {
+        if (usable(tracks[i])) {
             selectedTrack = i;
             return;
         }

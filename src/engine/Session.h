@@ -46,6 +46,19 @@ public:
 
     void addTrack(bool midi);
     void addBus();
+    static bool isMixerChannel(const te::AudioTrack* t);
+    static bool isSendChannel(const te::AudioTrack* t);
+    static juce::String mixerDock(const te::AudioTrack& t);
+    static void setMixerDock(te::AudioTrack& t, const juce::String& dock, juce::UndoManager* um = nullptr);
+    static juce::String mixerGroup(const te::AudioTrack& t);
+    static void setMixerGroup(te::AudioTrack& t, const juce::String& group, juce::UndoManager* um = nullptr);
+    juce::Array<te::AudioTrack*> mixerChannels() const;
+    te::AudioTrack* addMixerChannel(const juce::String& name = {}, const juce::String& dock = "center");
+    te::AudioTrack* addSendChannel(const juce::String& name = {});
+    bool routeSend(te::AudioTrack& source, te::AudioTrack& sendChannel, float gainDb = -12.0f);
+    void assignToMixerChannel(te::AudioTrack& source, te::AudioTrack* mixerChannel);
+    int assignedSourceCount(const te::AudioTrack& mixerChannel) const;
+    void ensureDefaultMixerChannels(int count = 4);
     void setMeterAt(te::BeatPosition beat, const juce::String& signature);
 
     static bool supportsLocalPreset(const juce::String& type) { return PresetManager::supportsLocalPreset(type); }

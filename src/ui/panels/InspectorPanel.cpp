@@ -430,11 +430,12 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
     for (auto* c : std::initializer_list<Component*>{
             &eqBtn, &compBtn, &delayBtn, &reverbBtn, &trackTools, &trackTitle,
             &gain, &pan, &gainLabel, &panLabel, &arm, &monitor, &mute, &solo,
-            &inputs, &sourceSelector, &trackName, &addPluginBtn })
+            &inputs, &sourceSelector, &mixerRouteLabel, &mixerRouteBox, &trackName, &addPluginBtn })
         body.addAndMakeVisible(c);
 
     for (auto* lbl : { &clipStartLabel, &clipEndLabel, &clipLoopInLabel, &clipLoopOutLabel, &fitBarsLabel,
-                       &clipGainLabel, &clipPitchLabel, &clipFadeInLabel, &clipFadeOutLabel, &gainLabel, &panLabel }) {
+                       &clipGainLabel, &clipPitchLabel, &clipFadeInLabel, &clipFadeOutLabel,
+                       &mixerRouteLabel, &gainLabel, &panLabel }) {
         lbl->setFont(FontOptions(10.5f));
         lbl->setColour(Label::textColourId, Palette::ink.withAlpha(.7f));
     }
@@ -503,6 +504,23 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
     };
 
     inputs.onChange = [this] { assignInput(); };
+    mixerRouteBox.setTooltip("Assign this channel to Master (Direct) or a Mixer insert channel");
+    mixerRouteBox.onChange = [this] {
+        if (syncing) return;
+        auto* t = s.track();
+        if (!t) return;
+        const int selId = mixerRouteBox.getSelectedId();
+        beginTransaction("Assign mixer channel");
+        if (selId <= 1) {
+            s.assignToMixerChannel(*t, nullptr);
+        } else {
+            auto channels = s.mixerChannels();
+            const int idx = selId - 2;
+            if (isPositiveAndBelow(idx, channels.size()))
+                s.assignToMixerChannel(*t, channels[idx]);
+        }
+        if (onSyncNeeded) onSyncNeeded();
+    };
     sourceSelector.onChange = [this] {
         if (syncing) return;
         int source = sourceSelector.getSelectedId() - 1;
@@ -813,6 +831,18 @@ void InspectorPanel::sync(const InspectorSelection& sel) {
         }
         inputs.setSelectedId(current, dontSendNotification);
         arm.setToggleState(armed, dontSendNotification);
+
+        mixerRouteBox.clear(dontSendNotification);
+        mixerRouteBox.addItem("Master (Direct)", 1);
+        auto mixChs = s.mixerChannels();
+        auto* curDest = t->getOutput().getDestinationTrack();
+        int mixSelId = 1;
+        for (int i = 0; i < mixChs.size(); ++i) {
+            if (mixChs[i] == t) continue;
+            mixerRouteBox.addItem(mixChs[i]->getName(), i + 2);
+            if (curDest == mixChs[i]) mixSelId = i + 2;
+        }
+        mixerRouteBox.setSelectedId(mixSelId, dontSendNotification);
         monitor.setToggleState(mon, dontSendNotification);
 
         clearPlugins();
@@ -1023,6 +1053,9 @@ void InspectorPanel::layoutBody() {
     y += 22;
 
     sourceSelector.setBounds(pad, y, cw, 24); y += 28;
+    mixerRouteLabel.setBounds(pad, y, 42, 24);
+    mixerRouteBox.setBounds(pad + 44, y, cw - 44, 24);
+    y += 28;
     trackName.setBounds(pad, y, cw, 24); y += 28;
     inputs.setBounds(pad, y, cw - 34, 24);
     trackTools.setBounds(pad + cw - 30, y, 30, 24);

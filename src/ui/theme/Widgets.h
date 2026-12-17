@@ -48,7 +48,8 @@ private:
     int hitZone(int pos) const;
 };
 
-// Reusable native-titlebar floating window for both owned and non-owned content.
+// Reusable native-titlebar floating window with an "On Top" pin bar
+// for both owned and non-owned content.
 class PanelWindow : public juce::DocumentWindow {
 public:
     std::function<void()> closing;
@@ -63,7 +64,15 @@ public:
                 int maxWidth = 2000, int maxHeight = 1200,
                 int buttons = juce::DocumentWindow::closeButton);
 
+    juce::Component* panelContent() const noexcept;
+    void setPinned(bool pinned);
+    bool isPinned() const noexcept;
+
     void closeButtonPressed() override;
+
+private:
+    class Host;
+    Host* host = nullptr;
 };
 
 } // namespace minidaw
