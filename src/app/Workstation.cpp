@@ -60,6 +60,7 @@ Workstation::Workstation(File initial) {
 
     mixer.selected = [this] { s.selectedClip = nullptr; s.selectedAutomation = {}; syncInspector(); };
     mixer.contextMenu = [this] { showTrackMenu(); };
+    mixer.onChanged = [this] { syncInspector(); };
 
     syncInspector();
     setSize(1160, 760);
@@ -442,12 +443,13 @@ void Workstation::paint(Graphics& g) {
     int g5x = 712, g5w = jmax(180, getWidth() - g5x - 10);
     drawCard({ g5x, 33, g5w, 48 });
 
-    // Master L/R meter inside group 5
-    int mx = g5x + 14, mw = jmax(60, g5w - 120);
+    // Compact Master L/R meter on the left side of group 5
+    const int mx = g5x + 16;
+    const int mw = jlimit(48, 130, (getWidth() - 16 - 310) - 10 - mx);
     g.setFont(10.0f);
     g.setColour(Palette::ink.withAlpha(.55f));
-    g.drawText("L", mx - 10, 43, 10, 12, Justification::centredLeft);
-    g.drawText("R", mx - 10, 59, 10, 12, Justification::centredLeft);
+    g.drawText("L", mx - 11, 43, 10, 12, Justification::centredLeft);
+    g.drawText("R", mx - 11, 59, 10, 12, Justification::centredLeft);
     auto drawBar = [&](int y, float db) {
         g.setColour(Colour(0xff0f1519));
         g.fillRoundedRectangle((float)mx, (float)y, (float)mw, 10.0f, 3.0f);
@@ -459,6 +461,8 @@ void Workstation::paint(Graphics& g) {
     };
     drawBar(44, masterL);
     drawBar(60, masterR);
+    g.setColour(Palette::border.withAlpha(.65f));
+    g.drawVerticalLine(mx + mw + 6, 40.0f, 74.0f);
 }
 
 void Workstation::paintArrangement(Graphics& g) {
@@ -510,15 +514,8 @@ void Workstation::paintOverChildren(Graphics& g) {
 }
 
 void Workstation::resized() {
-    for (int i = 0; i < menus.size(); ++i) menus[i]->setBounds(100 + i * 48, 2, 46, 24);
-    arrangementButton.setBounds(446, 2, 28, 24);
-    pianoButton.setBounds(478, 2, 28, 24);
-    mixerButton.setBounds(510, 2, 28, 24);
-    browserBtn.setBounds(542, 2, 28, 24);
-    rackButton.setBounds(574, 2, 28, 24);
-    patternButton.setBounds(606, 2, 44, 24);
-    inspectorBtn.setBounds(654, 2, 42, 24);
-    title.setBounds(702, 2, jmax(100, getWidth() - 714), 24);
+    for (int i = 0; i < menus.size(); ++i) menus[i]->setBounds(100 + i * 54, 2, 50, 24);
+    title.setBounds(488, 2, jmax(100, getWidth() - 500), 24);
     title.setJustificationType(Justification::centredRight);
 
     undoBtn.setBounds(18, 43, 26, 28);
@@ -538,9 +535,21 @@ void Workstation::resized() {
 
     clock.setBounds(550, 35, 152, 44);
 
-    int g5r = getWidth() - 16;
-    settingsBtn.setBounds(g5r - 32, 43, 28, 28);
-    economy.setBounds(g5r - 88, 43, 50, 28);
+    const int g5x = 712;
+    const int g5r = getWidth() - 16;
+    const int mx = g5x + 16;
+    const int mw = jlimit(48, 130, (g5r - 310) - 10 - mx);
+    int vx = mx + mw + 12;
+    arrangementButton.setBounds(vx, 43, 26, 28); vx += 29;
+    pianoButton.setBounds(vx, 43, 26, 28); vx += 29;
+    mixerButton.setBounds(vx, 43, 26, 28); vx += 29;
+    browserBtn.setBounds(vx, 43, 26, 28); vx += 29;
+    rackButton.setBounds(vx, 43, 26, 28); vx += 30;
+    patternButton.setBounds(vx, 43, 40, 28); vx += 43;
+    inspectorBtn.setBounds(vx, 43, 40, 28);
+
+    settingsBtn.setBounds(g5r - 26, 43, 26, 28);
+    economy.setBounds(g5r - 73, 43, 44, 28);
 
     arrangement.setBounds(getLocalBounds().withTrimmedTop(88));
 }
@@ -706,7 +715,7 @@ void Workstation::refresh() {
     redoBtn.setTooltip("Redo: " + s.edit->getUndoManager().getRedoDescription());
     masterL = jmax(masterClient.getAndClearAudioLevel(0).dB, masterL - 4.5f);
     masterR = jmax(masterClient.getAndClearAudioLevel(1).dB, masterR - 4.5f);
-    repaint(712, 33, jmax(100, getWidth() - 722), 48);
+    repaint(712, 33, 160, 48);
     play.setButtonText({});
     record.setButtonText({});
     loop.setToggleState(t.looping, dontSendNotification);

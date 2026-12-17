@@ -56,6 +56,18 @@ public:
         auto vis=clipRect.getIntersection(viewport);
         return vis.isEmpty() ? clipRect.getCentreX() : vis.getCentreX();
     }
+    static double effectiveSpeedRatio(const te::AudioClipBase& clip, double bpm, double fallbackSourceLen = 0.0) {
+        double sourceLen = clip.getSourceLength().inSeconds();
+        if (sourceLen <= 0.0) sourceLen = fallbackSourceLen;
+        if (clip.getAutoTempo() && sourceLen > 0.0 && bpm > 0.0) {
+            const double numBeats = clip.getLoopInfo().getNumBeats();
+            if (numBeats > 0.0) {
+                const double effDur = numBeats * 60.0 / bpm;
+                if (effDur > 1e-4) return juce::jlimit(0.01, 32.0, sourceLen / effDur);
+            }
+        }
+        return juce::jlimit(0.01, 32.0, clip.getSpeedRatio());
+    }
     static te::TimeRange makeLoopRange(double anchorSec, double currentSec, double minLength = 0.05) {
         const double a = juce::jmax(0.0, anchorSec);
         const double b = juce::jmax(0.0, currentSec);
@@ -610,7 +622,42 @@ public:
                 if(body.getHeight()>4) {
                     if(auto* wave=dynamic_cast<te::WaveAudioClip*>(c)) {
                         const float gainScale=juce::jlimit(0.05f,4.0f,Decibels::decibelsToGain(wave->getGainDB()));
-                        if(auto* thumb=thumbnail(wave->getSourceFileReference().getFile())) {auto pos=c->getPosition();g.setColour(colour);thumb->drawChannels(g,body,pos.getOffset().inSeconds(),pos.getOffset().inSeconds()+pos.getLength().inSeconds(),gainScale);}
+                        if(auto* thumb=thumbnail(wave->getSourceFileReference().getFile())) {
+                            const auto pos=c->getPosition();
+                            const double curBpm=(s.edit && s.edit->tempoSequence.getTempo(0))
+                                ? s.edit->tempoSequence.getTempo(0)->getBpm() : 120.0;
+                            const double speed=effectiveSpeedRatio(*wave,curBpm,thumb->getTotalLength());
+                            const double clipLen=pos.getLength().inSeconds();
+                            const double offset=pos.getOffset().inSeconds();
+                            g.setColour(colour);
+                            if(wave->isLooping() && wave->getLoopRange().getLength().inSeconds()>0.01 && clipLen>0.001) {
+                                const auto lr=wave->getLoopRange();
+                                const double loopStart=lr.getStart().inSeconds();
+                                const double loopLen=lr.getLength().inSeconds();
+                                double t=0.0;
+                                int iter=0;
+                                while(t<clipLen-1e-4 && iter<512) {
+                                    const double posInLoop=std::fmod(juce::jmax(0.0,offset+t),loopLen);
+                                    const double segDur=juce::jmin(clipLen-t,loopLen-posInLoop);
+                                    const int sx0=body.getX()+juce::roundToInt((t/clipLen)*body.getWidth());
+                                    const int sx1=body.getX()+juce::roundToInt(((t+segDur)/clipLen)*body.getWidth());
+                                    if(sx1>sx0 && sx1>=header && sx0<=gw) {
+                                        const double srcStart=(loopStart+posInLoop)*speed;
+                                        const double srcEnd=(loopStart+posInLoop+segDur)*speed;
+                                        thumb->drawChannels(g,{sx0,body.getY(),sx1-sx0,body.getHeight()},srcStart,srcEnd,gainScale);
+                                        if(t>1e-4) {
+                                            g.setColour(Palette::ink.withAlpha(.28f));
+                                            g.drawVerticalLine(sx0,(float)body.getY(),(float)body.getBottom());
+                                            g.setColour(colour);
+                                        }
+                                    }
+                                    t+=juce::jmax(1e-4,segDur);
+                                    ++iter;
+                                }
+                            } else {
+                                thumb->drawChannels(g,body,offset*speed,(offset+clipLen)*speed,gainScale);
+                            }
+                        }
                         auto h=audioHandlesFor(r,*wave);
                         if(h.valid) {
                             if(h.fadeInX>r.getX()+1) {

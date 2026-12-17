@@ -25,7 +25,7 @@ WindowManager::~WindowManager() {
 void WindowManager::showMixer(Mixer& mixer) {
     if (!mixerWindow) {
         mixerWindow = std::make_unique<PanelWindow>(
-            "MiniDAW / Mixer", mixer, 780, 280, 360, 270, 2400, 700, DocumentWindow::allButtons, true);
+            "MiniDAW / Mixer", mixer, 920, 340, 480, 310, 2400, 760, DocumentWindow::allButtons, true);
     }
     constrainWindowToWorkspace(mixerWindow.get());
     mixerWindow->setVisible(true);
@@ -52,7 +52,7 @@ void WindowManager::openPiano(std::function<void()> onToolChanged) {
 void WindowManager::openWave(std::function<void()> onChanged) {
     if (auto* wave = dynamic_cast<te::WaveAudioClip*>(s.selectedClip.get())) {
         if (waveWindow) {
-            if (auto* editor = dynamic_cast<WaveEditor*>(waveWindow->getContentComponent()); editor && editor->editsClip(wave)) {
+            if (auto* editor = dynamic_cast<WaveEditor*>(waveWindow->panelContent()); editor && editor->editsClip(wave)) {
                 constrainWindowToWorkspace(waveWindow.get());
                 waveWindow->setVisible(true);
                 waveWindow->toFront(true);
@@ -70,7 +70,7 @@ void WindowManager::openWave(std::function<void()> onChanged) {
 
 void WindowManager::openChannelRack(std::function<void()> onChanged, std::function<void()> onOpenPiano) {
     if (patternWindow) {
-        if (auto* rack = dynamic_cast<ChannelRack*>(patternWindow->getContentComponent()))
+        if (auto* rack = dynamic_cast<ChannelRack*>(patternWindow->panelContent()))
             rack->syncFromSession();
         constrainWindowToWorkspace(patternWindow.get());
         patternWindow->setVisible(true);
@@ -197,11 +197,11 @@ bool WindowManager::isBrowserFloatingVisible() const { return browserWindow && b
 bool WindowManager::isInspectorFloatingVisible() const { return inspectorWindow && inspectorWindow->isVisible(); }
 
 PianoEditor* WindowManager::pianoEditor() const {
-    return pianoWindow ? dynamic_cast<PianoEditor*>(pianoWindow->getContentComponent()) : nullptr;
+    return pianoWindow ? dynamic_cast<PianoEditor*>(pianoWindow->panelContent()) : nullptr;
 }
 
 SourceRack* WindowManager::sourceRack() const {
-    return rackWindow ? dynamic_cast<SourceRack*>(rackWindow->getContentComponent()) : nullptr;
+    return rackWindow ? dynamic_cast<SourceRack*>(rackWindow->panelContent()) : nullptr;
 }
 
 BorderSize<int> WindowManager::peerFrameSize(const Component* c, BorderSize<int> fallback) {

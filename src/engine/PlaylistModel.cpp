@@ -83,7 +83,8 @@ int PlaylistModel::sourceLane(te::AudioTrack& track, UndoManager* manager) {
 
 void PlaylistModel::ensureMediaLanes(UndoManager* manager) {
     for (auto* track : te::getAudioTracks(edit)) {
-        if (track->state["minidawRole"].toString() == "bus" && track->getClips().isEmpty()) continue;
+        const auto role = track->state["minidawRole"].toString();
+        if ((role == "bus" || role == "mixer" || role == "send") && track->getClips().isEmpty()) continue;
         int fallback = sourceLane(*track, manager);
         for (auto* c : track->getClips())
             if (laneIndex(c->state["minidawLane"].toString()) < 0)

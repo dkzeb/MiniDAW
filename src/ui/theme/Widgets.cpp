@@ -164,12 +164,71 @@ void ZoomScrollBar::mouseDoubleClick(const MouseEvent&) {
     if (onReset) onReset();
 }
 
+class PanelWindow::Host : public Component {
+public:
+    Host(PanelWindow& ownerWindow, const String& titleText, Component* rawContent, bool owns)
+        : owner(ownerWindow), title(titleText), content(rawContent), ownsContent(owns) {
+        addAndMakeVisible(pinBtn);
+        pinBtn.setClickingTogglesState(true);
+        pinBtn.setTooltip("Keep this window always on top of other MiniDAW windows");
+        pinBtn.onClick = [this] {
+            owner.setAlwaysOnTop(pinBtn.getToggleState());
+            repaint(0, 0, getWidth(), barHeight);
+        };
+        if (content) addAndMakeVisible(content);
+    }
+
+    ~Host() override {
+        if (content) {
+            removeChildComponent(content);
+            if (ownsContent) delete content;
+        }
+    }
+
+    Component* getPanelContent() const noexcept { return content; }
+
+    void setPinned(bool pinned) {
+        pinBtn.setToggleState(pinned, dontSendNotification);
+        owner.setAlwaysOnTop(pinned);
+        repaint(0, 0, getWidth(), barHeight);
+    }
+
+    bool isPinned() const noexcept { return pinBtn.getToggleState(); }
+
+    void paint(Graphics& g) override {
+        g.fillAll(Palette::bg);
+        g.setColour(Palette::panel);
+        g.fillRect(0, 0, getWidth(), barHeight);
+        g.setColour(Palette::border);
+        g.drawHorizontalLine(barHeight - 1, 0.0f, (float)getWidth());
+        g.setColour(pinBtn.getToggleState() ? Palette::accent : Palette::ink.withAlpha(0.65f));
+        g.setFont(FontOptions(11.0f, Font::bold));
+        g.drawText(title, 10, 0, jmax(40, getWidth() - 96), barHeight, Justification::centredLeft);
+    }
+
+    void resized() override {
+        pinBtn.setBounds(getWidth() - 74, 2, 68, barHeight - 4);
+        if (content)
+            content->setBounds(0, barHeight, getWidth(), jmax(1, getHeight() - barHeight));
+    }
+
+private:
+    static constexpr int barHeight = 24;
+    PanelWindow& owner;
+    String title;
+    Component* content = nullptr;
+    bool ownsContent = false;
+    ToggleButton pinBtn { "On Top" };
+};
+
 PanelWindow::PanelWindow(const String& name, Component& nonOwnedContent,
                          int width, int height, int minWidth, int minHeight,
                          int maxWidth, int maxHeight, int buttons, bool addNow)
     : DocumentWindow(name, Palette::panel, buttons, false) {
     setUsingNativeTitleBar(true);
-    setContentNonOwned(&nonOwnedContent, false);
+    auto h = std::make_unique<Host>(*this, name, &nonOwnedContent, false);
+    host = h.get();
+    setContentOwned(h.release(), false);
     setResizable(true, false);
     setResizeLimits(minWidth, minHeight, maxWidth, maxHeight);
     centreWithSize(width, height);
@@ -181,11 +240,25 @@ PanelWindow::PanelWindow(const String& name, std::unique_ptr<Component> ownedCon
                          int maxWidth, int maxHeight, int buttons)
     : DocumentWindow(name, Palette::panel, buttons) {
     setUsingNativeTitleBar(true);
-    setContentOwned(ownedContent.release(), true);
+    auto h = std::make_unique<Host>(*this, name, ownedContent.release(), true);
+    host = h.get();
+    setContentOwned(h.release(), true);
     setResizable(true, false);
     setResizeLimits(minWidth, minHeight, maxWidth, maxHeight);
     centreWithSize(width, height);
     setVisible(true);
+}
+
+Component* PanelWindow::panelContent() const noexcept {
+    return host ? host->getPanelContent() : nullptr;
+}
+
+void PanelWindow::setPinned(bool pinned) {
+    if (host) host->setPinned(pinned);
+}
+
+bool PanelWindow::isPinned() const noexcept {
+    return host && host->isPinned();
 }
 
 void PanelWindow::closeButtonPressed() {

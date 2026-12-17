@@ -30,7 +30,12 @@ bool SelfTestRunner::runPlaylistTests(Session& s, const File& dir) {
     legacy.createXml()->writeTo(legacyFile);
     int oldSources = te::getAudioTracks(*s.edit).size();
     s.open(legacyFile);
-    s.selectedTrack = 1;
+    for (int i = 0; i < te::getAudioTracks(*s.edit).size(); ++i)
+        if (!te::getAudioTracks(*s.edit)[i]->getClips().isEmpty()
+            && dynamic_cast<te::MidiClip*>(te::getAudioTracks(*s.edit)[i]->getClips()[0])) {
+            s.selectedTrack = i;
+            break;
+        }
     ok &= check(s.playlist->numLanes() >= 4 && te::getAudioTracks(*s.edit).size() == oldSources,
                 "legacy migration creates layout without extra audio channels");
 
@@ -421,11 +426,13 @@ bool SelfTestRunner::runAll(Session& s, const File& dir) {
     ok &= check(std::abs(volume->getVolumeDb() + 12) < .1f, "gain property redo restores value");
     volume->setVolumeDb(-6);
     volume->volParam->getCurve().addPoint(tp(0), volume->getSliderPos(), 0, &s.edit->getUndoManager());
+    const int savedTrackCount = te::getAudioTracks(*s.edit).size();
+    const int midiTrackIdx = s.selectedTrack;
     ok &= check(s.save(), "project saved");
     auto file = s.file;
     s.open(file);
-    s.selectedTrack = 1;
-    ok &= check(te::getAudioTracks(*s.edit).size() == 2, "track count survives reload");
+    s.selectedTrack = midiTrackIdx;
+    ok &= check(te::getAudioTracks(*s.edit).size() == savedTrackCount, "track count survives reload");
     auto* loaded = dynamic_cast<te::MidiClip*>(s.track()->getClips()[0]);
     ok &= check(loaded && loaded->getSequence().getNumNotes() == 2, "MIDI notes survive reload");
     ok &= check(std::abs(s.track()->getVolumePlugin()->getVolumeDb() + 6) < .1f, "mixer state survives reload");
@@ -482,7 +489,7 @@ bool SelfTestRunner::runAll(Session& s, const File& dir) {
         s.save();
         auto reloadFile = s.file;
         s.open(reloadFile);
-        s.selectedTrack = 1;
+        s.selectedTrack = midiTrackIdx;
         externalGain = nullptr;
         for (auto* plugin : s.track()->pluginList.getPlugins())
             if (auto* ep = dynamic_cast<te::ExternalPlugin*>(plugin)) externalGain = ep;
@@ -659,9 +666,12 @@ bool SelfTestRunner::runAll(Session& s, const File& dir) {
                             "fitClipToBars(2, useLoopRegion) stretches active loop region to exactly 2 bars");
 
                 const double beforeHalf = stretchAudio->getPosition().getLength().inSeconds();
+                const double speedBeforeHalf = Timeline::effectiveSpeedRatio(*stretchAudio, 120.0);
                 s.scaleClipStretch(*stretchAudio, 0.5);
-                ok &= check(std::abs(stretchAudio->getPosition().getLength().inSeconds() - beforeHalf * 0.5) < 0.02,
-                            "scaleClipStretch(0.5) halves clip length while keeping tempo lock");
+                const double speedAfterHalf = Timeline::effectiveSpeedRatio(*stretchAudio, 120.0);
+                ok &= check(std::abs(stretchAudio->getPosition().getLength().inSeconds() - beforeHalf * 0.5) < 0.02
+                                && std::abs(speedAfterHalf - speedBeforeHalf * 2.0) < 0.02,
+                            "scaleClipStretch(0.5) halves clip length and doubles effective waveform speed");
                 stretchAudio->disableLooping();
                 s.resetClipStretch(*stretchAudio);
             }
@@ -670,6 +680,44 @@ bool SelfTestRunner::runAll(Session& s, const File& dir) {
             const auto untitledFile = dir.getChildFile("Untitled.tracktionedit");
             ok &= check(s.open(untitledFile) && s.isUntitled(), "untitled session is detected");
             ok &= check(!s.save(), "untitled project refuses direct overwrite via save()");
+
+            // FL-style mixer defaults, assignment, docking, grouping & sends
+            {
+                auto mixChs = s.mixerChannels();
+                auto* src0 = te::getAudioTracks(*s.edit).getFirst();
+                ok &= check(mixChs.size() == 4 && src0 != nullptr
+                                && !Session::isMixerChannel(src0)
+                                && src0->getOutput().getDestinationTrack() == nullptr,
+                            "new project starts with 4 empty mixer channels and unassigned source direct to Master");
+                if (src0 && !mixChs.isEmpty()) {
+                    s.assignToMixerChannel(*src0, mixChs[0]);
+                    ok &= check(src0->getOutput().getDestinationTrack() == mixChs[0]
+                                    && s.assignedSourceCount(*mixChs[0]) == 1,
+                                "source assigns cleanly to mixer channel");
+                    Session::setMixerDock(*mixChs[0], "left");
+                    Session::setMixerGroup(*mixChs[0], "Drums");
+                    auto* sendBus = s.addSendChannel("Reverb Send");
+                    ok &= check(sendBus != nullptr && Session::isSendChannel(sendBus)
+                                    && Session::mixerDock(*sendBus) == "right"
+                                    && s.routeSend(*mixChs[0], *sendBus, -9.0f),
+                                "send channel docks right and routes AuxSend from mixer channel");
+                    ok &= check(Session::mixerDock(*mixChs[0]) == "left"
+                                    && Session::mixerGroup(*mixChs[0]) == "Drums",
+                                "mixer channel dock side and group metadata persist");
+                }
+            }
+
+            // PanelWindow always-on-top pin toggle
+            {
+                Component dummy;
+                PanelWindow pw("Test Pin Window", dummy, 200, 120, 120, 80, 400, 300, DocumentWindow::closeButton, false);
+                pw.setPinned(true);
+                const bool pinnedOn = pw.isPinned() && pw.isAlwaysOnTop();
+                pw.setPinned(false);
+                const bool pinnedOff = !pw.isPinned() && !pw.isAlwaysOnTop();
+                ok &= check(pinnedOn && pinnedOff, "PanelWindow always-on-top toggle updates window state");
+            }
+
             const auto savedFile = dir.getChildFile("NamedSong").getChildFile("NamedSong.tracktionedit");
             ok &= check(s.saveAs(savedFile) && !s.isUntitled() && savedFile.existsAsFile(),
                         "saveAs persists untitled session to a named project");

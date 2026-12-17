@@ -11,46 +11,76 @@ class Session;
 
 class ChannelStrip : public juce::Component {
 public:
-    ChannelStrip(te::Track::Ptr t, te::VolumeAndPanPlugin::Ptr v,
+    ChannelStrip(te::AudioTrack* t, te::VolumeAndPanPlugin::Ptr v,
                  juce::ReferenceCountedObjectPtr<te::LevelMeterPlugin> m,
-                 juce::Colour colour, std::function<void()> selected,
-                 std::function<void()> menu = {});
+                 juce::Colour colour,
+                 const juce::String& groupName,
+                 const juce::String& routeBadge,
+                 int insertCount,
+                 bool isSelected,
+                 std::function<void()> selected,
+                 std::function<void(juce::Component*)> menu = {});
     ~ChannelStrip() override;
 
     void updateMeter(float master);
     void paint(juce::Graphics& g) override;
     void resized() override;
+    void mouseUp(const juce::MouseEvent& e) override;
 
 private:
-    te::Track::Ptr track;
+    te::AudioTrack* track = nullptr;
     te::VolumeAndPanPlugin::Ptr volume;
     juce::ReferenceCountedObjectPtr<te::LevelMeterPlugin> meter;
     te::LevelMeasurer::Client meterClient;
     juce::Label name;
+    juce::Label routeLabel;
     juce::Slider fader { juce::Slider::LinearVertical, juce::Slider::TextBoxBelow };
     juce::Slider pan { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
     juce::TextButton select { "Inserts" }, options { "..." };
     juce::ToggleButton mute { "M" }, solo { "S" };
-    float level = -100;
+    float level = -100.0f;
     juce::Colour stripColour;
+    juce::String groupText;
+    bool selectedStrip = false;
+    std::function<void()> onSelected;
+    std::function<void(juce::Component*)> onMenu;
 };
 
 class Mixer : public juce::Component {
 public:
     std::function<void()> selected;
     std::function<void()> contextMenu;
+    std::function<void()> onChanged;
 
     explicit Mixer(Session& session);
     void clear();
     void rebuild();
     void updateMeters(float master);
+    void paint(juce::Graphics& g) override;
     void resized() override;
+
+    static juce::Colour groupColour(const juce::String& groupName);
 
 private:
     Session& s;
-    juce::Viewport view;
-    juce::Component channels;
-    juce::OwnedArray<ChannelStrip> strips;
+    juce::TextButton addChannelBtn { "+ Channel" };
+    juce::TextButton addSendBtn { "+ Send" };
+    juce::ToggleButton showSourcesBtn { "Show Sources" };
+    juce::Label infoLabel;
+
+    juce::Viewport centerView;
+    juce::Component centerChannels;
+    juce::OwnedArray<ChannelStrip> leftStrips;
+    juce::OwnedArray<ChannelStrip> centerStrips;
+    juce::OwnedArray<ChannelStrip> rightStrips;
+
+    int leftZoneWidth = 0;
+    int rightZoneWidth = 0;
+
+    ChannelStrip* createStripFor(te::AudioTrack* t, int trackIndex);
+    void showStripMenu(te::AudioTrack& track, int trackIndex, juce::Component* anchor);
+    void renameTrackDialog(te::AudioTrack& track);
+    void customGroupDialog(te::AudioTrack& track);
 };
 
 } // namespace minidaw
