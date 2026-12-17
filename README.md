@@ -24,9 +24,9 @@ Build from source (requires CMake, Ninja, Python, `rubberband`, `alsa-lib`, `fre
 
 ## Implemented in `0.4.3`
 
-- **Playlist / Arrangement (`F5`)**: Track-based timeline with dockable browser and track inspector, WAV waveforms, MIDI preview, nondestructive move, trim, split, fades, clip gain handle, loop, and adjustable snap.
+- **Playlist / Arrangement (`F5`)**: Track-based timeline with dockable browser and track inspector, WAV waveforms, MIDI preview, nondestructive move, trim, split, fades, clip gain handle, interactive loop In/Out active region (`I`/`O`/`L` or ruler drag), multi-clip context actions, `Shift+drag` / `Ctrl+D` duplicate, `Ctrl+C`/`Ctrl+V` copy/paste, `Ctrl+A` select all, and adjustable snap.
 - **Channel Rack / Sequence Pattern (`Step` / `F8`)**: FL-inspired 16/32-step sequencer with per-channel sample loading (`SamplerPlugin`), `+ New` and `Clone` pattern variations sharing the kit's sample bank, and direct handoff to Piano Roll.
-- **Piano Roll (`F7`)**: MIDI note editing with length, velocity, MIDI CC lane, quantize (strength & swing), transpose, humanize, and project scale.
+- **Piano Roll (`F7`)**: MIDI note editing with length, velocity, MIDI CC lane, `Shift+drag` / `Ctrl+D` duplicate, `Ctrl+C`/`Ctrl+V` copy/paste, quantize (strength & swing), transpose, humanize, and project scale.
 - **Wave Editor & Time-Stretch**: Double-click any audio clip to open the Wave Editor with waveform view, detected transients, draggable warp markers (`WarpTimeManager`), pitch transpose, and selectable **SoundTouch**, **Rubber Band** (`Melodic` / `Percussive`), and **Signalsmith Stretch** (`Default` / `Cheaper`) modes.
 - **Graphical 4-Band Track EQ**: Logarithmic frequency-response curve (`20 Hz`–`20 kHz`, `±20 dB`) with draggable band nodes, mouse-wheel Q control, phase invert, and reset.
 - **Mixer (`F9`) & Effects**: Channel strips and master, gain, pan, mute/solo, send/return buses, output routing, freeze/thaw, and automation clips with parameter curves.
@@ -36,7 +36,7 @@ Build from source (requires CMake, Ninja, Python, `rubberband`, `alsa-lib`, `fre
 
 ## Testing & Known Limits
 
-- `./scripts/test.sh` runs **63** automated engine checks (hosted audio/MIDI recording, nondestructive editing, LV2 parameter persistence, automation rendering, factory presets/loops, and UI geometry).
+- `./scripts/test.sh` runs **72** automated engine checks (hosted audio/MIDI recording, nondestructive editing, LV2 parameter persistence, automation rendering, factory presets/loops, timeline loop region, multi-clip copy/paste/duplicate, Piano Roll note copy/paste/duplicate, and UI geometry).
 - Previous local baseline measurement on a Ryzen 7 7730U: ~43.6 MiB RAM and 0.54 s to first window in an empty project (~5.7% idle CPU of one logical core).
 - See [`docs/BACKLOG.md`](docs/BACKLOG.md) for open items (Ableton Link, MIDI beat clock follower, third-party preset import, and MIDI hardware measurement), as well as [`docs/USAGE.md`](docs/USAGE.md), [`docs/PLAN.md`](docs/PLAN.md), [`docs/VALIDATION.md`](docs/VALIDATION.md), and [`AGENTS.md`](AGENTS.md).
 
