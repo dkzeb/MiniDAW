@@ -1,5 +1,6 @@
 #include "engine/Session.h"
 #include "engine/EngineBehaviours.h"
+#include "engine/SpectrumTapPlugin.h"
 #include "core/TimeUtils.h"
 
 #include <utility>
@@ -16,6 +17,7 @@ Session::Session(bool offline)
     // MiniDAW does not expose retrospective recording; disable the 30s per-input
     // ring buffers so high-channel virtual devices (e.g. PipeWire ALSA 128ch) stay bounded.
     engine.getPropertyStorage().setProperty(te::SettingID::retrospectiveRecord, 0);
+    engine.getPluginManager().createBuiltInType<SpectrumTapPlugin>();
     if (!offline) {
         auto& dm = engine.getDeviceManager();
         dm.initialise(2, 2);
@@ -110,6 +112,10 @@ bool Session::open(const File& f) {
     enableInputs();
     if (!isUntitled())
         engine.getPropertyStorage().getPropertiesFile().setValue("lastProject", f.getFullPathName());
+    // Strip any transient spectrum taps that might have been saved while an EQ window was open
+    for (auto* p : te::getAllPlugins(*edit, true))
+        if (p->getPluginType() == SpectrumTapPlugin::xmlTypeName)
+            p->deleteFromParent();
     playlist->ensureMediaLanes(nullptr);
     playlist->applyLaneMutes();
     playlist->compileAutomation();
@@ -223,6 +229,8 @@ void Session::fitClipToBars(te::AudioClipBase& clip, double targetBars, bool use
         const double newOffsetSec = (offsetFrac * newTotalBeats) * 60.0 / jmax(1.0, curBpm);
         clip.setPosition({ { pos.getStart(), newEnd }, td(newOffsetSec) });
     }
+    clip.pitchTempoTrackChanged();
+    if (edit->getTransport().isPlaying()) edit->restartPlayback();
 }
 
 void Session::scaleClipStretch(te::AudioClipBase& clip, double lengthMultiplier) {
@@ -252,6 +260,8 @@ void Session::scaleClipStretch(te::AudioClipBase& clip, double lengthMultiplier)
     const double newLen = jmax(0.05, pos.getLength().inSeconds() * lengthMultiplier);
     const double newOffset = jmax(0.0, pos.getOffset().inSeconds() * lengthMultiplier);
     clip.setPosition({ { pos.getStart(), pos.getStart() + td(newLen) }, td(newOffset) });
+    clip.pitchTempoTrackChanged();
+    if (edit->getTransport().isPlaying()) edit->restartPlayback();
 }
 
 void Session::resetClipStretch(te::AudioClipBase& clip) {
@@ -430,6 +440,7 @@ te::AudioTrack* Session::addMixerChannel(const String& name, const String& dock)
     created->setName(name.isNotEmpty() ? name : "Insert " + String(insertNum));
     created->state.setProperty("minidawRole", "mixer", um);
     created->state.setProperty("minidawMixerDock", dock, um);
+    created->getOutput().setOutputToDefaultDevice(false);
     selectedTrack = idx;
     return created;
 }
@@ -460,6 +471,7 @@ te::AudioTrack* Session::addSendChannel(const String& name) {
     created->setName(name.isNotEmpty() ? name : "Send " + String(sendNum));
     created->state.setProperty("minidawRole", "send", um);
     created->state.setProperty("minidawMixerDock", "right", um);
+    created->getOutput().setOutputToDefaultDevice(false);
     created->pluginList.insertPlugin(ret, 0, nullptr);
     selectedTrack = idx;
     return created;

@@ -18,7 +18,7 @@ PlaylistModel::PlaylistModel(te::Edit& e) : edit(e) {
     automationList = root.getOrCreateChildWithName("AUTOMATION_CLIPS", nullptr);
     targets = root.getOrCreateChildWithName("AUTOMATION_TARGETS", nullptr);
     ensureMediaLanes(nullptr);
-    while (laneList.getNumChildren() < 4) addLane({}, nullptr);
+    while (laneList.getNumChildren() < 24) addLane({}, nullptr);
     root.addListener(this);
 }
 
@@ -49,7 +49,7 @@ int PlaylistModel::laneIndex(const String& id) const {
 }
 
 int PlaylistModel::addLane(String name, UndoManager* manager) {
-    if (name.isEmpty()) name = "Lane " + String(numLanes() + 1);
+    if (name.isEmpty()) name = "Track " + String(numLanes() + 1);
     ValueTree value("LANE");
     value.setProperty("id", uid(), nullptr);
     value.setProperty("name", name, nullptr);
@@ -57,8 +57,74 @@ int PlaylistModel::addLane(String name, UndoManager* manager) {
     return numLanes() - 1;
 }
 
+int PlaylistModel::insertLaneAt(int index, String name, UndoManager* manager) {
+    index = jlimit(0, numLanes(), index);
+    if (name.isEmpty()) name = "Track " + String(numLanes() + 1);
+    ValueTree value("LANE");
+    value.setProperty("id", uid(), nullptr);
+    value.setProperty("name", name, nullptr);
+    laneList.addChild(value, index, manager);
+    return index;
+}
+
+bool PlaylistModel::moveLane(int fromIndex, int toIndex, UndoManager* manager) {
+    if (!isPositiveAndBelow(fromIndex, numLanes()) || !isPositiveAndBelow(toIndex, numLanes()) || fromIndex == toIndex)
+        return false;
+    laneList.moveChild(fromIndex, toIndex, manager);
+    if (toIndex == 0) lane(0).removeProperty("subLane", manager);
+    return true;
+}
+
 void PlaylistModel::renameLane(int index, const String& name) {
     lane(index).setProperty("name", name, undo());
+}
+
+void PlaylistModel::ensureFreeLanesAtEnd(int minFree) {
+    constexpr int maxAutoLanes = 256;
+    int lastOccupied = -1;
+    for (auto* c : mediaClips())
+        lastOccupied = jmax(lastOccupied, laneOf(*c));
+    for (auto a : automationList)
+        lastOccupied = jmax(lastOccupied, laneIndex(a["lane"].toString()));
+    const int target = jmin(maxAutoLanes, jmax(24, lastOccupied + 1 + jmax(1, minFree)));
+    while (numLanes() < target)
+        addLane({}, nullptr);
+}
+
+bool PlaylistModel::isSubLane(int index) const {
+    return index > 0 && isPositiveAndBelow(index, numLanes()) && (bool)lane(index).getProperty("subLane", false);
+}
+
+void PlaylistModel::setSubLane(int index, bool sub, UndoManager* manager) {
+    if (index <= 0 || !isPositiveAndBelow(index, numLanes())) return;
+    if (sub) lane(index).setProperty("subLane", true, manager);
+    else lane(index).removeProperty("subLane", manager);
+}
+
+bool PlaylistModel::isCollapsed(int index) const {
+    return isPositiveAndBelow(index, numLanes()) && (bool)lane(index).getProperty("collapsed", false);
+}
+
+void PlaylistModel::setCollapsed(int index, bool collapsed, UndoManager* manager) {
+    if (!isPositiveAndBelow(index, numLanes())) return;
+    if (collapsed) lane(index).setProperty("collapsed", true, manager);
+    else lane(index).removeProperty("collapsed", manager);
+}
+
+bool PlaylistModel::hasSubLanes(int index) const {
+    return !isSubLane(index) && isPositiveAndBelow(index + 1, numLanes()) && isSubLane(index + 1);
+}
+
+int PlaylistModel::parentLaneOf(int index) const {
+    if (!isSubLane(index)) return index;
+    for (int i = index - 1; i >= 0; --i)
+        if (!isSubLane(i)) return i;
+    return 0;
+}
+
+bool PlaylistModel::isLaneHidden(int index) const {
+    if (!isSubLane(index)) return false;
+    return isCollapsed(parentLaneOf(index));
 }
 
 int PlaylistModel::sourceLane(te::AudioTrack& track, UndoManager* manager) {
@@ -66,7 +132,8 @@ int PlaylistModel::sourceLane(te::AudioTrack& track, UndoManager* manager) {
     int index = laneIndex(id);
     if (index < 0) {
         for (int i = 0; i < numLanes(); ++i) {
-            if (lane(i)["source"].toString().isEmpty() && lane(i)["name"].toString().startsWith("Lane ")) {
+            const auto ln = lane(i)["name"].toString();
+            if (lane(i)["source"].toString().isEmpty() && (ln.startsWith("Track ") || ln.startsWith("Lane "))) {
                 bool occupied = false;
                 for (auto* c : mediaClips()) occupied |= c->state["minidawLane"].toString() == laneID(i);
                 for (auto c : automationList) occupied |= c["lane"].toString() == laneID(i);
@@ -169,7 +236,11 @@ bool PlaylistModel::laneMuted(int index) const {
     bool anySolo = false;
     for (auto l : laneList) anySolo |= (bool)l["solo"];
     auto l = lane(index);
-    return (bool)l["muted"] || (anySolo && !(bool)l["solo"]);
+    const bool sub = isSubLane(index);
+    auto parent = sub ? lane(parentLaneOf(index)) : ValueTree();
+    const bool muted = (bool)l["muted"] || (parent.isValid() && (bool)parent["muted"]);
+    const bool soloed = (bool)l["solo"] || (parent.isValid() && (bool)parent["solo"]);
+    return muted || (anySolo && !soloed);
 }
 
 void PlaylistModel::applyLaneMutes() {
