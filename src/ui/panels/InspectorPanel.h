@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/panels/ClipWaveformPreview.h"
+
 #include <JuceHeader.h>
 #include <tracktion_engine/tracktion_engine.h>
 #include <functional>
@@ -97,6 +99,26 @@ private:
     // Generic Context Object controls
     juce::Label objSummary;
     juce::TextEditor objNameEditor;
+    ClipWaveformPreview waveformPreview;
+    juce::Label clipStartLabel { {}, "START" };
+    juce::Slider clipStartSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+    juce::Label clipEndLabel { {}, "END" };
+    juce::Slider clipEndSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+    juce::ToggleButton clipLoopToggle { "Clip Loop" };
+    juce::Label clipLoopInLabel { {}, "L-IN" };
+    juce::Slider clipLoopInSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+    juce::Label clipLoopOutLabel { {}, "L-OUT" };
+    juce::Slider clipLoopOutSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+    juce::ComboBox stretchModeBox;
+    juce::TextButton stretchResetBtn { "1x" };
+    juce::Label fitBarsLabel { {}, "FIT" };
+    juce::TextButton fit1BarBtn { "1B" };
+    juce::TextButton fit2BarBtn { "2B" };
+    juce::TextButton fit4BarBtn { "4B" };
+    juce::TextButton fit8BarBtn { "8B" };
+    juce::TextButton fit16BarBtn { "16B" };
+    juce::TextButton stretchHalfBtn { "1/2x" };
+    juce::TextButton stretchDoubleBtn { "2x" };
     juce::Label clipGainLabel { {}, "GAIN" };
     juce::Slider clipGainSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::Label clipPitchLabel { {}, "PITCH" };
@@ -105,7 +127,6 @@ private:
     juce::Slider clipFadeInSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::Label clipFadeOutLabel { {}, "FADE OUT" };
     juce::Slider clipFadeOutSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
-    juce::ComboBox stretchModeBox;
     juce::ToggleButton objMuteBtn { "Mute" };
     juce::ToggleButton objSoloBtn { "Solo" };
     juce::ToggleButton objNormBtn { "Norm" };
@@ -139,6 +160,8 @@ private:
     void layoutBody();
     void paintBody(juce::Graphics& g);
     void hideAllContextControls();
+    double effectiveSourceDuration(te::AudioClipBase& clip) const;
+    void refreshAudioClipControls(te::AudioClipBase& clip);
 
     te::Plugin* quickEffect(const juce::String& type);
     void toggleQuickEffect(const juce::String& type);

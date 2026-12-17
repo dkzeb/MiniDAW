@@ -20,12 +20,17 @@ Workstation::Workstation(File initial) {
     chooserFolder = File::getSpecialLocation(File::userDocumentsDirectory).getChildFile("MiniDAW Playlist Projects");
     chooserFolder.createDirectory();
     auto previous = File(s.engine.getPropertyStorage().getPropertiesFile().getValue("lastProject"));
-    auto first = initial != File() ? initial
-               : previous.existsAsFile() ? previous
-               : chooserFolder.getNonexistentChildFile("Untitled", {}, false).getChildFile("Untitled.tracktionedit");
+    const bool validPrevious = previous.existsAsFile()
+                            && !previous.getFileNameWithoutExtension().equalsIgnoreCase("Untitled");
+    auto scratchUntitled = s.engine.getTemporaryFileManager().getTempDirectory()
+                               .getNonexistentChildFile("Untitled", {}, false)
+                               .getChildFile("Untitled.tracktionedit");
+    auto first = initial != File() ? initial : validPrevious ? previous : scratchUntitled;
     first.getParentDirectory().createDirectory();
     if (!s.open(first))
-        s.open(chooserFolder.getNonexistentChildFile("Recovered session", {}, false).getChildFile("Session.tracktionedit"));
+        s.open(s.engine.getTemporaryFileManager().getTempDirectory()
+                   .getNonexistentChildFile("Recovered", {}, false)
+                   .getChildFile("Untitled.tracktionedit"));
     s.edit->state.addListener(this);
 
     for (auto* c : std::initializer_list<Component*>{
@@ -46,7 +51,7 @@ Workstation::Workstation(File initial) {
     wireInspector();
     registerCommands();
 
-    const StringArray categories { "File", "Edit", "Add", "View", "Options", "Help" };
+    const StringArray categories { "File", "Edit", "Add", "View", "Tools", "Options", "Help" };
     for (int i = 0; i < categories.size(); ++i) {
         auto* button = menus.add(new TextButton(categories[i]));
         addAndMakeVisible(button);
@@ -77,7 +82,7 @@ Workstation::~Workstation() {
     if (s.edit) {
         s.edit->state.removeListener(this);
         s.edit->getTransport().stop(false, false);
-        if (dirty) te::EditFileOperations(*s.edit).saveTempVersion(true);
+        if (dirty && !s.isUntitled()) te::EditFileOperations(*s.edit).saveTempVersion(true);
     }
 }
 
@@ -154,7 +159,8 @@ void Workstation::wireTransport() {
             s.edit->dispatchPendingUpdatesSynchronously();
             s.playlist->ensureMediaLanes(s.playlist->undo());
             s.playlist->applyLaneMutes();
-            s.save();
+            if (!s.isUntitled()) s.save();
+            else s.message = "Recorded (press Ctrl+S to save project)";
         }
         refresh();
     };
@@ -170,12 +176,29 @@ void Workstation::wireTransport() {
     tools.changed = [this] { timeline.repaint(); };
     economy.setToggleState(true, dontSendNotification);
     economy.onClick = [this] { refresh(); };
-    bpm.setRange(30, 300, .1);
+    bpm.setTextBoxStyle(Slider::TextBoxLeft, false, 48, 24);
+    bpm.setIncDecButtonsMode(Slider::incDecButtonsDraggable_Vertical);
+    bpm.setRange(30.0, 300.0, 1.0);
+    bpm.setNumDecimalPlacesToDisplay(1);
+    bpm.setTooltip("Project tempo (BPM): drag up/down, click +/-, or type a value");
     bpm.setValue(s.edit->tempoSequence.getTempo(0)->getBpm(), dontSendNotification);
+    bpm.onDragStart = [this] { transaction("Tempo"); };
+    bpm.onDragEnd = [this] { syncInspector(); };
     bpm.onValueChange = [this] {
         if (!syncing) {
-            transaction("Tempo");
-            s.edit->tempoSequence.getTempo(0)->setBpm(bpm.getValue());
+            if (!bpm.isMouseButtonDown()) transaction("Tempo");
+            const double oldBpm = s.edit->tempoSequence.getTempo(0)->getBpm();
+            const double newBpm = bpm.getValue();
+            s.setBpm(newBpm);
+            if (oldBpm > 0.0 && newBpm > 0.0) {
+                const double ratio = newBpm / oldBpm;
+                timeline.pixelsPerSecond = jlimit(4.0, 400.0, timeline.pixelsPerSecond * ratio);
+                timeline.offset = jmax(0.0, timeline.offset / ratio);
+            }
+            if (s.playlist) s.playlist->compileAutomation();
+            clock.repaint();
+            timeline.repaint();
+            if (!bpm.isMouseButtonDown()) syncInspector();
         }
     };
 }
@@ -292,7 +315,8 @@ void Workstation::addAction(int cmdId, const String& label, std::function<void()
 void Workstation::registerCommands() {
     addAction(cmdNewProject, "New", [this] { chooseProject(false); });
     addAction(cmdOpenProject, "Open", [this] { chooseProject(true); });
-    addAction(cmdSaveProject, "Save", [this] { if (s.save()) dirty = false; refresh(); });
+    addAction(cmdSaveProject, "Save", [this] { saveProject(false); });
+    addAction(cmdSaveProjectAs, "Save As", [this] { saveProject(true); });
     addAction(cmdImportMedia, "Import", [this] { importDialog(); });
     addAction(cmdAddAudioTrack, "+ Audio", [this] { transaction("Add audio track"); s.addTrack(false); syncInspector(); });
     addAction(cmdAddInstrumentTrack, "+ Instrument", [this] { transaction("Add instrument track"); s.addTrack(true); syncInspector(); });
@@ -486,7 +510,7 @@ void Workstation::paintOverChildren(Graphics& g) {
 }
 
 void Workstation::resized() {
-    for (int i = 0; i < menus.size(); ++i) menus[i]->setBounds(100 + i * 56, 2, 52, 24);
+    for (int i = 0; i < menus.size(); ++i) menus[i]->setBounds(100 + i * 48, 2, 46, 24);
     arrangementButton.setBounds(446, 2, 28, 24);
     pianoButton.setBounds(478, 2, 28, 24);
     mixerButton.setBounds(510, 2, 28, 24);
@@ -579,7 +603,7 @@ bool Workstation::keyPressed(const KeyPress& k) {
     if (k.getKeyCode() == KeyPress::F8Key) { openChannelRack(); return true; }
     if (k.getKeyCode() == KeyPress::F11Key) { setFullscreenMode(!windowManager.isFullscreen()); return true; }
     if (k == KeyPress::spaceKey) { play.onClick(); return true; }
-    if (isCmd('s', 19)) { s.save(); dirty = false; refresh(); return true; }
+    if (isCmd('s', 19)) { saveProject(k.getModifiers().isShiftDown()); return true; }
     if (isCmd('c', 3)) { copyClip(); return true; }
     if (isCmd('v', 22)) { pasteClip(); return true; }
     if (isCmd('d', 4)) { duplicateClip(); return true; }
@@ -691,6 +715,11 @@ void Workstation::refresh() {
     if (t.isPlaying() && seconds > timeline.xToTime(timeline.getWidth() - 20)) timeline.offset = seconds;
     if (t.isPlaying() && seconds < timeline.offset) timeline.offset = seconds;
     clock.repaint();
+    if (!bpm.isMouseButtonDown() && !bpm.hasKeyboardFocus(true)) {
+        const double currentBpm = s.edit->tempoSequence.getTempo(0)->getBpm();
+        if (std::abs(bpm.getValue() - currentBpm) > 0.01)
+            bpm.setValue(currentBpm, dontSendNotification);
+    }
     timeSigBtn.setButtonText(s.edit->tempoSequence.getTimeSigAt(t.getPosition()).getStringTimeSig());
     keySigBtn.setButtonText(Session::scaleName(s.scaleKey()));
     title.setText(s.file.getFileNameWithoutExtension() + (dirty ? "  *" : ""), dontSendNotification);
@@ -766,12 +795,37 @@ void Workstation::present(PopupMenu menu, Component* anchor) {
                 for (auto* c : clips) {
                     if (auto* ab = dynamic_cast<te::AudioClipBase*>(c)) {
                         if (!any) { safe->transaction("Reset audio stretch"); any = true; }
-                        double oldSpeed = ab->getSpeedRatio();
-                        ab->setSpeedRatio(1.0);
-                        ab->setLength(td(ab->getPosition().getLength().inSeconds() * oldSpeed), true);
+                        safe->s.resetClipStretch(*ab);
                     }
                 }
-                if (any) safe->refresh();
+                if (any) safe->syncInspector();
+                return;
+            }
+            case cmdAllClipsStretchDefault: {
+                safe->transaction("Set all clips to stretch mode");
+                const int n = safe->s.setAllClipsStretchMode(true);
+                safe->s.message = n > 0
+                    ? "Enabled Stretch mode (Auto-Tempo) on " + String(n) + " audio clip(s)"
+                    : "No audio clips in project";
+                safe->syncInspector();
+                return;
+            }
+            case cmdAllClipsStretchDisable: {
+                safe->transaction("Disable stretch mode on all clips");
+                const int n = safe->s.setAllClipsStretchMode(false);
+                safe->s.message = n > 0
+                    ? "Disabled Stretch mode on " + String(n) + " audio clip(s)"
+                    : "No audio clips in project";
+                safe->syncInspector();
+                return;
+            }
+            case cmdAllClipsResetStretch: {
+                safe->transaction("Reset stretch on all clips");
+                const int n = safe->s.resetAllClipsStretch();
+                safe->s.message = n > 0
+                    ? "Reset stretch on " + String(n) + " audio clip(s)"
+                    : "No audio clips in project";
+                safe->syncInspector();
                 return;
             }
             default: break;
@@ -785,10 +839,25 @@ void Workstation::present(PopupMenu menu, Component* anchor) {
                 for (auto* c : safe->timeline.effectiveSelectedClips()) {
                     if (auto* ab = dynamic_cast<te::AudioClipBase*>(c)) {
                         if (!any) { safe->transaction("Time-stretch mode"); any = true; }
-                        ab->setTimeStretchMode(mode);
+                        safe->s.setClipStretchMode(*ab, mode, mode != te::TimeStretcher::disabled);
                     }
                 }
-                if (any) safe->refresh();
+                if (any) safe->syncInspector();
+            }
+            return;
+        }
+        if (id >= cmdAllClipsStretchBase && id < cmdAllClipsStretchEnd) {
+            auto modes = te::TimeStretcher::getPossibleModes(safe->s.engine, true);
+            int idx = id - cmdAllClipsStretchBase;
+            if (isPositiveAndBelow(idx, modes.size())) {
+                const auto mode = te::TimeStretcher::getModeFromName(safe->s.engine, modes[idx]);
+                safe->transaction("Set stretch mode on all clips");
+                const bool enable = mode != te::TimeStretcher::disabled;
+                const int n = safe->s.setAllClipsStretchMode(enable, mode);
+                safe->s.message = n > 0
+                    ? "Set " + modes[idx] + " on " + String(n) + " audio clip(s)"
+                    : "No audio clips in project";
+                safe->syncInspector();
             }
             return;
         }
@@ -802,7 +871,8 @@ void Workstation::showCategory(int category, Component* anchor) {
     if (category == 0) {
         menuCommand(menu, cmdNewProject, "New project...");
         menuCommand(menu, cmdOpenProject, "Open project...");
-        menuCommand(menu, cmdSaveProject, "Save project    Ctrl+S");
+        menuCommand(menu, cmdSaveProject, s.isUntitled() ? "Save project as...    Ctrl+S" : "Save project    Ctrl+S");
+        menuCommand(menu, cmdSaveProjectAs, "Save project as...    Ctrl+Shift+S");
         menu.addSeparator();
         menuCommand(menu, cmdImportMedia, "Import audio / MIDI...");
         PopupMenu exportMenu;
@@ -850,12 +920,32 @@ void Workstation::showCategory(int category, Component* anchor) {
         menuCommand(menu, cmdZoomIn, "Zoom in");
         menuCommand(menu, cmdZoomOut, "Zoom out");
     } else if (category == 4) {
+        int audioCount = 0, stretchedCount = 0;
+        for (auto* t : te::getAudioTracks(*s.edit))
+            for (auto* c : t->getClips())
+                if (auto* ab = dynamic_cast<te::AudioClipBase*>(c)) {
+                    ++audioCount;
+                    if (ab->getAutoTempo() && ab->getTimeStretchMode() != te::TimeStretcher::disabled)
+                        ++stretchedCount;
+                }
+        menu.addSectionHeader("Audio Clips (" + String(stretchedCount) + "/" + String(audioCount) + " stretched)");
+        menu.addItem(cmdAllClipsStretchDefault, "Set all audio clips to Stretch mode (Auto-Tempo)", audioCount > 0, audioCount > 0 && stretchedCount == audioCount);
+        PopupMenu allStretchMenu;
+        auto modes = te::TimeStretcher::getPossibleModes(s.engine, true);
+        for (int i = 0; i < modes.size() && i < (cmdAllClipsStretchEnd - cmdAllClipsStretchBase); ++i)
+            allStretchMenu.addItem(cmdAllClipsStretchBase + i, modes[i], audioCount > 0);
+        menu.addSubMenu("Set all audio clips stretch engine", allStretchMenu, audioCount > 0);
+        menu.addItem(cmdAllClipsStretchDisable, "Disable Stretch mode on all audio clips", audioCount > 0);
+        menu.addItem(cmdAllClipsResetStretch, "Reset stretch (1.0x) on all audio clips", audioCount > 0);
+        menu.addSeparator();
+        menu.addItem(cmdMidiNoteTools, "MIDI note tools...", dynamic_cast<te::MidiClip*>(s.selectedClip.get()) != nullptr);
+    } else if (category == 5) {
         menuCommand(menu, cmdAudioSettings, "Audio / MIDI devices...");
         menuCommand(menu, cmdScanPlugins, "Plugin scanner...");
         menuCommand(menu, cmdRefreshIO, "Refresh inputs");
         menu.addSeparator();
         menu.addItem(cmdToggleMonoInputs, "Mono audio inputs", true, s.monoAudioInputs());
-    } else if (category == 5) {
+    } else if (category == 6) {
         menu.addItem(cmdUserGuide, "User Guide / Manual...");
         menu.addItem(cmdCheckUpdates, "Check for updates...");
         menu.addSeparator();
@@ -1455,7 +1545,8 @@ void Workstation::recordNow() {
         transport.stop(false, true);
         s.edit->dispatchPendingUpdatesSynchronously();
         if (s.playlist) { s.playlist->ensureMediaLanes(s.playlist->undo()); s.playlist->applyLaneMutes(); }
-        s.save();
+        if (!s.isUntitled()) s.save();
+        else s.message = "Recorded (press Ctrl+S to save project)";
         syncInspector();
         return;
     }
@@ -1482,12 +1573,50 @@ void Workstation::recordNow() {
                 if (in->isRecordingEnabled(t->itemID))
                     t->state.setProperty("minidawDefaultLane", laneId, s.playlist->undo());
     }
-    if (!s.save()) { refresh(); return; }
+    if (!s.isUntitled() && !s.save()) { refresh(); return; }
     s.edit->dispatchPendingUpdatesSynchronously();
     auto setup = s.engine.getDeviceManager().deviceManager.getAudioDeviceSetup();
     s.message = "Recording (" + setup.inputDeviceName + " @ " + String(setup.sampleRate, 0) + "Hz)";
     transport.record(false);
     refresh();
+}
+
+void Workstation::saveProject(bool forceSaveAs) {
+    if (!forceSaveAs && !s.isUntitled()) {
+        if (s.save()) dirty = false;
+        refresh();
+        return;
+    }
+    if (renderService.isRendering() || s.edit->getTransport().isRecording()) {
+        s.message = "Stop recording / rendering before saving as a new project";
+        refresh();
+        return;
+    }
+    chooser = std::make_unique<FileChooser>("Save MiniDAW project as...", chooserFolder.getChildFile("My Song.tracktionedit"), "*.tracktionedit");
+    chooser->launchAsync(FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting,
+                         [safe = SafePointer<Workstation>(this)](const FileChooser& fc) {
+        if (!safe) return;
+        auto f = fc.getResult();
+        if (f == File()) return;
+        auto name = f.getFileNameWithoutExtension().trim();
+        if (name.isEmpty() || name.equalsIgnoreCase("Untitled")) {
+            safe->s.message = "Choose a project name other than Untitled";
+            safe->refresh();
+            return;
+        }
+        auto folder = f.getParentDirectory().getChildFile(name);
+        if (folder.createDirectory().failed()) {
+            safe->s.message = "Cannot create project folder";
+            safe->refresh();
+            return;
+        }
+        auto target = folder.getChildFile(name + ".tracktionedit");
+        if (safe->s.saveAs(target)) {
+            safe->dirty = false;
+            safe->browser.refresh();
+        }
+        safe->refresh();
+    });
 }
 
 void Workstation::chooseProject(bool existing) {
@@ -1496,7 +1625,7 @@ void Workstation::chooseProject(bool existing) {
         refresh();
         return;
     }
-    if (dirty && !s.save()) return;
+    if (dirty && !s.isUntitled() && !s.save()) return;
     chooser = std::make_unique<FileChooser>(existing ? "Open MiniDAW project" : "New MiniDAW project", chooserFolder, "*.tracktionedit");
     chooser->launchAsync((existing ? FileBrowserComponent::openMode : FileBrowserComponent::saveMode)
                              | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting,
@@ -1777,7 +1906,7 @@ void Workstation::timerCallback() {
     if (t.isPlaying() || t.isRecording()) { refresh(); timeline.updateLive(); }
     else if (armed) timeline.updateLive();
     startTimer(active ? 50 : 500);
-    if (!t.isPlaying() && !t.isRecording() && !renderService.isRendering() && dirty
+    if (!t.isPlaying() && !t.isRecording() && !renderService.isRendering() && dirty && !s.isUntitled()
         && Time::getCurrentTime() - lastAutosave > RelativeTime::seconds(30)) {
         te::EditFileOperations(*s.edit).saveTempVersion(true);
         lastAutosave = Time::getCurrentTime();

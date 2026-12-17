@@ -57,9 +57,15 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
 
     // Context controls (added to body, toggled by activeKind)
     for (auto* c : std::initializer_list<Component*>{
-            &objSummary, &objNameEditor, &clipGainLabel, &clipGainSlider,
+            &objSummary, &objNameEditor, &waveformPreview,
+            &clipStartLabel, &clipStartSlider, &clipEndLabel, &clipEndSlider,
+            &clipLoopToggle, &clipLoopInLabel, &clipLoopInSlider, &clipLoopOutLabel, &clipLoopOutSlider,
+            &stretchModeBox, &stretchResetBtn, &fitBarsLabel,
+            &fit1BarBtn, &fit2BarBtn, &fit4BarBtn, &fit8BarBtn, &fit16BarBtn,
+            &stretchHalfBtn, &stretchDoubleBtn,
+            &clipGainLabel, &clipGainSlider,
             &clipPitchLabel, &clipPitchSlider, &clipFadeInLabel, &clipFadeInSlider,
-            &clipFadeOutLabel, &clipFadeOutSlider, &stretchModeBox,
+            &clipFadeOutLabel, &clipFadeOutSlider,
             &objMuteBtn, &objSoloBtn, &objNormBtn, &objRevBtn, &objStepBtn,
             &objPrimaryBtn, &objSecondaryBtn, &objLoopBtn, &objDupBtn,
             &objCopyBtn, &objFadesBtn, &objDeleteBtn })
@@ -88,8 +94,212 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
     };
     objNameEditor.onFocusLost = objNameEditor.onReturnKey;
 
+    waveformPreview.onBeginTransaction = [this](const String& name) { beginTransaction(name); };
+    waveformPreview.onStartFracChanged = [this](double startFrac) {
+        if (syncing || currentSelection.clips.isEmpty()) return;
+        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+            const double effDur = effectiveSourceDuration(*ab);
+            const auto pos = ab->getPosition();
+            const double oldOffset = pos.getOffset().inSeconds();
+            const double oldEndInSrc = oldOffset + pos.getLength().inSeconds();
+            const double newOffset = jlimit(0.0, jmax(0.0, oldEndInSrc - 0.02), startFrac * effDur);
+            const double newLen = jmax(0.02, oldEndInSrc - newOffset);
+            ab->setPosition({ { pos.getStart(), pos.getStart() + td(newLen) }, td(newOffset) });
+            syncing = true;
+            refreshAudioClipControls(*ab);
+            syncing = false;
+            if (onRefreshNeeded) onRefreshNeeded();
+        }
+    };
+    waveformPreview.onEndFracChanged = [this](double endFrac) {
+        if (syncing || currentSelection.clips.isEmpty()) return;
+        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+            const double effDur = effectiveSourceDuration(*ab);
+            const auto pos = ab->getPosition();
+            const double offset = pos.getOffset().inSeconds();
+            const double newEndInSrc = jlimit(offset + 0.02, effDur, endFrac * effDur);
+            ab->setLength(td(jmax(0.02, newEndInSrc - offset)), true);
+            syncing = true;
+            refreshAudioClipControls(*ab);
+            syncing = false;
+            if (onRefreshNeeded) onRefreshNeeded();
+        }
+    };
+    waveformPreview.onLoopRangeFracChanged = [this](double lStartFrac, double lEndFrac) {
+        if (syncing || currentSelection.clips.isEmpty()) return;
+        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+            const double effDur = effectiveSourceDuration(*ab);
+            const double lStart = jlimit(0.0, jmax(0.0, effDur - 0.02), lStartFrac * effDur);
+            const double lEnd = jlimit(lStart + 0.02, effDur, lEndFrac * effDur);
+            ab->setLoopRange({ tp(lStart), tp(lEnd) });
+            syncing = true;
+            refreshAudioClipControls(*ab);
+            syncing = false;
+            if (onRefreshNeeded) onRefreshNeeded();
+        }
+    };
+
+    clipStartSlider.setRange(0.0, 60.0, 0.01);
+    clipStartSlider.setTextValueSuffix("s");
+    clipStartSlider.setTextBoxStyle(Slider::TextBoxRight, false, 52, 20);
+    clipStartSlider.setTooltip("Clip start offset inside source audio (seconds)");
+    clipStartSlider.onDragStart = [this] { beginTransaction("Clip start offset"); };
+    clipStartSlider.onValueChange = [this] {
+        if (syncing || currentSelection.clips.isEmpty()) return;
+        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+            const auto pos = ab->getPosition();
+            const double oldOffset = pos.getOffset().inSeconds();
+            const double oldEndInSrc = oldOffset + pos.getLength().inSeconds();
+            const double newOffset = jlimit(0.0, jmax(0.0, oldEndInSrc - 0.02), clipStartSlider.getValue());
+            const double newLen = jmax(0.02, oldEndInSrc - newOffset);
+            ab->setPosition({ { pos.getStart(), pos.getStart() + td(newLen) }, td(newOffset) });
+            syncing = true;
+            refreshAudioClipControls(*ab);
+            syncing = false;
+            if (onRefreshNeeded) onRefreshNeeded();
+        }
+    };
+
+    clipEndSlider.setRange(0.02, 60.0, 0.01);
+    clipEndSlider.setTextValueSuffix("s");
+    clipEndSlider.setTextBoxStyle(Slider::TextBoxRight, false, 52, 20);
+    clipEndSlider.setTooltip("Clip stop point inside source audio (seconds)");
+    clipEndSlider.onDragStart = [this] { beginTransaction("Clip end point"); };
+    clipEndSlider.onValueChange = [this] {
+        if (syncing || currentSelection.clips.isEmpty()) return;
+        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+            const double offset = ab->getPosition().getOffset().inSeconds();
+            const double newLen = jmax(0.02, clipEndSlider.getValue() - offset);
+            ab->setLength(td(newLen), true);
+            syncing = true;
+            refreshAudioClipControls(*ab);
+            syncing = false;
+            if (onRefreshNeeded) onRefreshNeeded();
+        }
+    };
+
+    clipLoopToggle.setTooltip("Enable internal loop points on this audio clip");
+    clipLoopToggle.onClick = [this] {
+        if (syncing || currentSelection.clips.isEmpty()) return;
+        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+            beginTransaction("Toggle clip loop");
+            if (clipLoopToggle.getToggleState()) {
+                const double effDur = effectiveSourceDuration(*ab);
+                const auto pos = ab->getPosition();
+                const double lStart = jlimit(0.0, jmax(0.0, effDur - 0.05), pos.getOffset().inSeconds());
+                const double lEnd = jlimit(lStart + 0.05, effDur, lStart + pos.getLength().inSeconds());
+                ab->setLoopRange({ tp(lStart), tp(lEnd) });
+            } else {
+                ab->disableLooping();
+            }
+            syncing = true;
+            refreshAudioClipControls(*ab);
+            syncing = false;
+            layoutBody();
+            if (onRefreshNeeded) onRefreshNeeded();
+        }
+    };
+
+    clipLoopInSlider.setRange(0.0, 60.0, 0.01);
+    clipLoopInSlider.setTextValueSuffix("s");
+    clipLoopInSlider.setTextBoxStyle(Slider::TextBoxRight, false, 52, 20);
+    clipLoopInSlider.setTooltip("Clip loop start point (seconds)");
+    clipLoopInSlider.onDragStart = [this] { beginTransaction("Clip loop in"); };
+    clipLoopInSlider.onValueChange = [this] {
+        if (syncing || currentSelection.clips.isEmpty()) return;
+        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+            const auto lr = ab->getLoopRange();
+            const double effDur = effectiveSourceDuration(*ab);
+            const double lEnd = jmax(0.04, lr.getEnd().inSeconds());
+            const double lStart = jlimit(0.0, jmax(0.0, jmin(effDur, lEnd) - 0.02), clipLoopInSlider.getValue());
+            ab->setLoopRange({ tp(lStart), tp(jmax(lStart + 0.02, lEnd)) });
+            syncing = true;
+            refreshAudioClipControls(*ab);
+            syncing = false;
+            if (onRefreshNeeded) onRefreshNeeded();
+        }
+    };
+
+    clipLoopOutSlider.setRange(0.02, 60.0, 0.01);
+    clipLoopOutSlider.setTextValueSuffix("s");
+    clipLoopOutSlider.setTextBoxStyle(Slider::TextBoxRight, false, 52, 20);
+    clipLoopOutSlider.setTooltip("Clip loop end point (seconds)");
+    clipLoopOutSlider.onDragStart = [this] { beginTransaction("Clip loop out"); };
+    clipLoopOutSlider.onValueChange = [this] {
+        if (syncing || currentSelection.clips.isEmpty()) return;
+        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+            const auto lr = ab->getLoopRange();
+            const double lStart = lr.getStart().inSeconds();
+            const double lEnd = jmax(lStart + 0.02, clipLoopOutSlider.getValue());
+            ab->setLoopRange({ tp(lStart), tp(lEnd) });
+            syncing = true;
+            refreshAudioClipControls(*ab);
+            syncing = false;
+            if (onRefreshNeeded) onRefreshNeeded();
+        }
+    };
+
+    auto wireFitBars = [this](TextButton& btn, double bars) {
+        btn.setTooltip("Time-stretch clip (or active loop region) to " + String(bars, 0) + " bar(s) at project tempo");
+        btn.onClick = [this, bars] {
+            if (currentSelection.clips.isEmpty()) return;
+            if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+                beginTransaction("Fit clip to " + String(bars, 0) + " bar(s)");
+                s.fitClipToBars(*ab, bars, true);
+                syncing = true;
+                refreshAudioClipControls(*ab);
+                syncing = false;
+                if (onRefreshNeeded) onRefreshNeeded();
+            }
+        };
+    };
+    wireFitBars(fit1BarBtn, 1.0);
+    wireFitBars(fit2BarBtn, 2.0);
+    wireFitBars(fit4BarBtn, 4.0);
+    wireFitBars(fit8BarBtn, 8.0);
+    wireFitBars(fit16BarBtn, 16.0);
+
+    stretchHalfBtn.setTooltip("Half length / 2x playback speed (tempo-locked)");
+    stretchHalfBtn.onClick = [this] {
+        if (currentSelection.clips.isEmpty()) return;
+        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+            beginTransaction("Half clip length (2x speed)");
+            s.scaleClipStretch(*ab, 0.5);
+            syncing = true;
+            refreshAudioClipControls(*ab);
+            syncing = false;
+            if (onRefreshNeeded) onRefreshNeeded();
+        }
+    };
+    stretchDoubleBtn.setTooltip("Double length / 0.5x playback speed (tempo-locked)");
+    stretchDoubleBtn.onClick = [this] {
+        if (currentSelection.clips.isEmpty()) return;
+        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+            beginTransaction("Double clip length (0.5x speed)");
+            s.scaleClipStretch(*ab, 2.0);
+            syncing = true;
+            refreshAudioClipControls(*ab);
+            syncing = false;
+            if (onRefreshNeeded) onRefreshNeeded();
+        }
+    };
+    stretchResetBtn.setTooltip("Reset clip time-stretch to 1.0x");
+    stretchResetBtn.onClick = [this] {
+        if (currentSelection.clips.isEmpty()) return;
+        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+            beginTransaction("Reset audio stretch");
+            s.resetClipStretch(*ab);
+            syncing = true;
+            refreshAudioClipControls(*ab);
+            syncing = false;
+            if (onRefreshNeeded) onRefreshNeeded();
+        }
+    };
+
     clipGainSlider.setRange(-48.0, 24.0, 0.1);
-    clipGainSlider.setTextBoxStyle(Slider::TextBoxRight, false, 48, 20);
+    clipGainSlider.setDoubleClickReturnValue(true, 0.0);
+    clipGainSlider.setTextValueSuffix(" dB");
+    clipGainSlider.setTextBoxStyle(Slider::TextBoxRight, false, 52, 20);
     clipGainSlider.onDragStart = [this] { beginTransaction("Clip gain"); };
     clipGainSlider.onValueChange = [this] {
         if (syncing || currentSelection.clips.isEmpty()) return;
@@ -100,7 +310,10 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
     };
 
     clipPitchSlider.setRange(-24.0, 24.0, 0.1);
-    clipPitchSlider.setTextBoxStyle(Slider::TextBoxRight, false, 48, 20);
+    clipPitchSlider.setDoubleClickReturnValue(true, 0.0);
+    clipPitchSlider.setTextValueSuffix(" st");
+    clipPitchSlider.setTextBoxStyle(Slider::TextBoxRight, false, 52, 20);
+    clipPitchSlider.setTooltip("Pitch shift in semitones (double-click to reset to 0)");
     clipPitchSlider.onDragStart = [this] { beginTransaction("Clip pitch"); };
     clipPitchSlider.onValueChange = [this] {
         if (syncing || currentSelection.clips.isEmpty()) return;
@@ -140,8 +353,9 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
             auto modes = te::TimeStretcher::getPossibleModes(s.engine, true);
             const int idx = stretchModeBox.getSelectedItemIndex();
             if (isPositiveAndBelow(idx, modes.size())) {
+                const auto mode = te::TimeStretcher::getModeFromName(s.engine, modes[idx]);
                 beginTransaction("Time-stretch mode");
-                ab->setTimeStretchMode(te::TimeStretcher::getModeFromName(s.engine, modes[idx]));
+                s.setClipStretchMode(*ab, mode, mode != te::TimeStretcher::disabled);
                 if (onRefreshNeeded) onRefreshNeeded();
             }
         }
@@ -219,7 +433,8 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
             &inputs, &sourceSelector, &trackName, &addPluginBtn })
         body.addAndMakeVisible(c);
 
-    for (auto* lbl : { &clipGainLabel, &clipPitchLabel, &clipFadeInLabel, &clipFadeOutLabel, &gainLabel, &panLabel }) {
+    for (auto* lbl : { &clipStartLabel, &clipEndLabel, &clipLoopInLabel, &clipLoopOutLabel, &fitBarsLabel,
+                       &clipGainLabel, &clipPitchLabel, &clipFadeInLabel, &clipFadeOutLabel, &gainLabel, &panLabel }) {
         lbl->setFont(FontOptions(10.5f));
         lbl->setColour(Label::textColourId, Palette::ink.withAlpha(.7f));
     }
@@ -373,13 +588,99 @@ void InspectorPanel::clearPlugins() {
 
 void InspectorPanel::hideAllContextControls() {
     for (auto* c : std::initializer_list<Component*>{
-            &objSummary, &objNameEditor, &clipGainLabel, &clipGainSlider,
+            &objSummary, &objNameEditor, &waveformPreview,
+            &clipStartLabel, &clipStartSlider, &clipEndLabel, &clipEndSlider,
+            &clipLoopToggle, &clipLoopInLabel, &clipLoopInSlider, &clipLoopOutLabel, &clipLoopOutSlider,
+            &stretchModeBox, &stretchResetBtn, &fitBarsLabel,
+            &fit1BarBtn, &fit2BarBtn, &fit4BarBtn, &fit8BarBtn, &fit16BarBtn,
+            &stretchHalfBtn, &stretchDoubleBtn,
+            &clipGainLabel, &clipGainSlider,
             &clipPitchLabel, &clipPitchSlider, &clipFadeInLabel, &clipFadeInSlider,
-            &clipFadeOutLabel, &clipFadeOutSlider, &stretchModeBox,
+            &clipFadeOutLabel, &clipFadeOutSlider,
             &objMuteBtn, &objSoloBtn, &objNormBtn, &objRevBtn, &objStepBtn,
             &objPrimaryBtn, &objSecondaryBtn, &objLoopBtn, &objDupBtn,
             &objCopyBtn, &objFadesBtn, &objDeleteBtn })
         c->setVisible(false);
+}
+
+double InspectorPanel::effectiveSourceDuration(te::AudioClipBase& clip) const {
+    double sourceLen = clip.getSourceLength().inSeconds();
+    if (sourceLen <= 0.0) {
+        te::AudioFile af(s.engine, clip.getSourceFileReference().getFile());
+        sourceLen = af.getLength();
+    }
+    if (sourceLen <= 0.0)
+        return jmax(0.1, clip.getPosition().getOffset().inSeconds() + clip.getPosition().getLength().inSeconds());
+    const double curBpm = (s.edit && s.edit->tempoSequence.getTempo(0))
+        ? s.edit->tempoSequence.getTempo(0)->getBpm() : 120.0;
+    if (clip.getAutoTempo() && clip.getLoopInfo().getNumBeats() > 0.0 && curBpm > 0.0)
+        return jmax(0.05, clip.getLoopInfo().getNumBeats() * 60.0 / curBpm);
+    return jmax(0.05, sourceLen / jmax(0.01, clip.getSpeedRatio()));
+}
+
+void InspectorPanel::refreshAudioClipControls(te::AudioClipBase& ab) {
+    const auto pos = ab.getPosition();
+    const double effDur = effectiveSourceDuration(ab);
+    const double offset = jlimit(0.0, effDur, pos.getOffset().inSeconds());
+    const double clipLen = pos.getLength().inSeconds();
+    const double endInSrc = jlimit(offset + 0.01, jmax(effDur, offset + clipLen), offset + clipLen);
+
+    const auto& ts = s.edit->tempoSequence;
+    const auto startBeat = ts.toBeats(pos.getStart());
+    const auto endBeat = ts.toBeats(pos.getEnd());
+    const auto& timeSig = ts.getTimeSigAt(pos.getStart());
+    const double beatsPerBar = jmax(1.0, (double)timeSig.numerator.get());
+    const double bars = (endBeat - startBeat).inBeats() / beatsPerBar;
+
+    String summary = String(bars, 2) + " bars  (" + String(clipLen, 2) + "s)";
+    if (ab.getAutoTempo() && ab.getTimeStretchMode() != te::TimeStretcher::disabled)
+        summary += "  |  Stretch";
+    else if (std::abs(ab.getSpeedRatio() - 1.0) > 0.01)
+        summary += "  (" + String(ab.getSpeedRatio(), 2) + "x)";
+    objSummary.setText(summary, dontSendNotification);
+
+    const double sliderMax = jmax(0.1, jmax(effDur, endInSrc));
+    clipStartSlider.setRange(0.0, sliderMax, 0.01);
+    clipStartSlider.setValue(offset, dontSendNotification);
+    clipEndSlider.setRange(0.02, sliderMax, 0.01);
+    clipEndSlider.setValue(endInSrc, dontSendNotification);
+
+    const bool looping = ab.isLooping();
+    clipLoopToggle.setToggleState(looping, dontSendNotification);
+    const auto lr = ab.getLoopRange();
+    const double lStart = looping ? jlimit(0.0, sliderMax, lr.getStart().inSeconds()) : offset;
+    const double lEnd = looping ? jlimit(lStart + 0.01, sliderMax, lr.getEnd().inSeconds()) : endInSrc;
+    clipLoopInSlider.setRange(0.0, sliderMax, 0.01);
+    clipLoopInSlider.setValue(lStart, dontSendNotification);
+    clipLoopOutSlider.setRange(0.02, sliderMax, 0.01);
+    clipLoopOutSlider.setValue(lEnd, dontSendNotification);
+    clipLoopInLabel.setVisible(looping);
+    clipLoopInSlider.setVisible(looping);
+    clipLoopOutLabel.setVisible(looping);
+    clipLoopOutSlider.setVisible(looping);
+
+    waveformPreview.setClipData(
+        ab.getSourceFileReference().getFile(),
+        offset / effDur,
+        jmin(1.0, endInSrc / effDur),
+        looping,
+        lStart / effDur,
+        jmin(1.0, lEnd / effDur));
+
+    clipGainSlider.setValue(ab.getGainDB(), dontSendNotification);
+    clipPitchSlider.setValue(ab.getPitchChange(), dontSendNotification);
+    clipFadeInSlider.setValue(ab.getFadeIn().inSeconds(), dontSendNotification);
+    clipFadeOutSlider.setValue(ab.getFadeOut().inSeconds(), dontSendNotification);
+
+    stretchModeBox.clear(dontSendNotification);
+    auto modes = te::TimeStretcher::getPossibleModes(s.engine, true);
+    auto curMode = te::TimeStretcher::getNameOfMode(ab.getTimeStretchMode());
+    int selIdx = 0;
+    for (int i = 0; i < modes.size(); ++i) {
+        stretchModeBox.addItem(modes[i], i + 1);
+        if (modes[i] == curMode) selIdx = i;
+    }
+    if (modes.size() > 0) stretchModeBox.setSelectedItemIndex(selIdx, dontSendNotification);
 }
 
 void InspectorPanel::sync(const InspectorSelection& sel) {
@@ -395,32 +696,24 @@ void InspectorPanel::sync(const InspectorSelection& sel) {
         auto* ab = dynamic_cast<te::AudioClipBase*>(clip);
         objNameEditor.setText(clip->getName(), false);
         objNameEditor.setVisible(true);
-        const auto pos = clip->getPosition();
-        String summary = String(pos.getStart().inSeconds(), 2) + "s  |  Len " + String(pos.getLength().inSeconds(), 2) + "s";
-        if (ab && std::abs(ab->getSpeedRatio() - 1.0) > 0.01)
-            summary += "  (" + String(ab->getSpeedRatio(), 2) + "x)";
-        objSummary.setText(summary, dontSendNotification);
         objSummary.setVisible(true);
         if (ab) {
-            clipGainSlider.setValue(ab->getGainDB(), dontSendNotification);
-            clipPitchSlider.setValue(ab->getPitchChange(), dontSendNotification);
-            clipFadeInSlider.setValue(ab->getFadeIn().inSeconds(), dontSendNotification);
-            clipFadeOutSlider.setValue(ab->getFadeOut().inSeconds(), dontSendNotification);
-            stretchModeBox.clear(dontSendNotification);
-            auto modes = te::TimeStretcher::getPossibleModes(s.engine, true);
-            auto curMode = te::TimeStretcher::getNameOfMode(ab->getTimeStretchMode());
-            int selIdx = 0;
-            for (int i = 0; i < modes.size(); ++i) {
-                stretchModeBox.addItem(modes[i], i + 1);
-                if (modes[i] == curMode) selIdx = i;
-            }
-            if (modes.size() > 0) stretchModeBox.setSelectedItemIndex(selIdx, dontSendNotification);
+            refreshAudioClipControls(*ab);
 
+            waveformPreview.setVisible(true);
+            clipStartLabel.setVisible(true); clipStartSlider.setVisible(true);
+            clipEndLabel.setVisible(true); clipEndSlider.setVisible(true);
+            clipLoopToggle.setVisible(true);
+            stretchModeBox.setVisible(true);
+            stretchResetBtn.setVisible(true);
+            fitBarsLabel.setVisible(true);
+            fit1BarBtn.setVisible(true); fit2BarBtn.setVisible(true); fit4BarBtn.setVisible(true);
+            fit8BarBtn.setVisible(true); fit16BarBtn.setVisible(true);
+            stretchHalfBtn.setVisible(true); stretchDoubleBtn.setVisible(true);
             clipGainLabel.setVisible(true); clipGainSlider.setVisible(true);
             clipPitchLabel.setVisible(true); clipPitchSlider.setVisible(true);
             clipFadeInLabel.setVisible(true); clipFadeInSlider.setVisible(true);
             clipFadeOutLabel.setVisible(true); clipFadeOutSlider.setVisible(true);
-            stretchModeBox.setVisible(true);
             objMuteBtn.setToggleState((bool)clip->state.getProperty("minidawOwnMute", clip->isMuted()), dontSendNotification);
             objNormBtn.setToggleState(findClipEffect(*ab, te::ClipEffect::EffectType::normalise).isValid(), dontSendNotification);
             objRevBtn.setToggleState(findClipEffect(*ab, te::ClipEffect::EffectType::reverse).isValid(), dontSendNotification);
@@ -627,11 +920,44 @@ void InspectorPanel::layoutBody() {
     if (activeKind == InspectedKind::AudioClip) {
         objNameEditor.setBounds(pad, y, cw, 24); y += 28;
         objSummary.setBounds(pad, y, cw, 16); y += 20;
-        clipGainLabel.setBounds(pad, y, 48, 22); clipGainSlider.setBounds(pad + 48, y, cw - 48, 22); y += 26;
-        clipPitchLabel.setBounds(pad, y, 48, 22); clipPitchSlider.setBounds(pad + 48, y, cw - 48, 22); y += 26;
-        clipFadeInLabel.setBounds(pad, y, 48, 22); clipFadeInSlider.setBounds(pad + 48, y, cw - 48, 22); y += 26;
-        clipFadeOutLabel.setBounds(pad, y, 48, 22); clipFadeOutSlider.setBounds(pad + 48, y, cw - 48, 22); y += 26;
-        stretchModeBox.setBounds(pad, y, cw, 24); y += 28;
+        waveformPreview.setBounds(pad, y, cw, 76); y += 82;
+
+        clipStartLabel.setBounds(pad, y, 44, 22); clipStartSlider.setBounds(pad + 44, y, cw - 44, 22); y += 25;
+        clipEndLabel.setBounds(pad, y, 44, 22); clipEndSlider.setBounds(pad + 44, y, cw - 44, 22); y += 27;
+
+        clipLoopToggle.setBounds(pad, y, cw, 22); y += 25;
+        if (clipLoopInSlider.isVisible()) {
+            clipLoopInLabel.setBounds(pad, y, 44, 22); clipLoopInSlider.setBounds(pad + 44, y, cw - 44, 22); y += 25;
+            clipLoopOutLabel.setBounds(pad, y, 44, 22); clipLoopOutSlider.setBounds(pad + 44, y, cw - 44, 22); y += 27;
+        }
+
+        stretchModeBox.setBounds(pad, y, cw - 34, 24);
+        stretchResetBtn.setBounds(pad + cw - 30, y, 30, 24);
+        y += 28;
+
+        // Bar-fit quick stretch row: FIT [1B] [2B] [4B] [8B] [16B]
+        fitBarsLabel.setBounds(pad, y, 26, 22);
+        const int barAreaW = cw - 28;
+        const int bw5 = (barAreaW - 12) / 5;
+        int bx = pad + 28;
+        fit1BarBtn.setBounds(bx, y, bw5, 22); bx += bw5 + 3;
+        fit2BarBtn.setBounds(bx, y, bw5, 22); bx += bw5 + 3;
+        fit4BarBtn.setBounds(bx, y, bw5, 22); bx += bw5 + 3;
+        fit8BarBtn.setBounds(bx, y, bw5, 22); bx += bw5 + 3;
+        fit16BarBtn.setBounds(bx, y, jmax(24, pad + cw - bx), 22);
+        y += 26;
+
+        // Half / Double speed row
+        const int hw = (cw - 4) / 2;
+        stretchHalfBtn.setBounds(pad, y, hw, 22);
+        stretchDoubleBtn.setBounds(pad + hw + 4, y, cw - hw - 4, 22);
+        y += 28;
+
+        clipPitchLabel.setBounds(pad, y, 44, 22); clipPitchSlider.setBounds(pad + 44, y, cw - 44, 22); y += 25;
+        clipGainLabel.setBounds(pad, y, 44, 22); clipGainSlider.setBounds(pad + 44, y, cw - 44, 22); y += 25;
+        clipFadeInLabel.setBounds(pad, y, 48, 22); clipFadeInSlider.setBounds(pad + 48, y, cw - 48, 22); y += 25;
+        clipFadeOutLabel.setBounds(pad, y, 48, 22); clipFadeOutSlider.setBounds(pad + 48, y, cw - 48, 22); y += 28;
+
         int tw = (cw - 8) / 3;
         objMuteBtn.setBounds(pad, y, tw, 24);
         objNormBtn.setBounds(pad + tw + 4, y, tw, 24);

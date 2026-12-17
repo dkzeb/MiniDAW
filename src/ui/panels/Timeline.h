@@ -23,7 +23,7 @@ class Timeline : public juce::Component, public juce::FileDragAndDropTarget, pub
     juce::AudioThumbnailCache cache {32};
     struct Thumb {juce::File file;std::unique_ptr<juce::AudioThumbnail> thumbnail;};
     std::vector<Thumb> thumbs;
-    double dragX=0,dragY=0,originalStart=0,originalLength=0,originalOffset=0,originalSpeed=1.0,originalFade=0.0;
+    double dragX=0,dragY=0,originalStart=0,originalLength=0,originalOffset=0,originalSpeed=1.0,originalNumBeats=0.0,originalFade=0.0;
     double loopDragAnchor=0.0, loopOrigStart=0.0, loopOrigEnd=0.0;
     bool loopDragMoved=false;
     bool shiftDuplicateArmed=false, shiftToggleOnClick=false;
@@ -836,6 +836,7 @@ public:
             original=hitClip->getPosition();originalStart=original.getStart().inSeconds();originalLength=original.getLength().inSeconds();originalOffset=original.getOffset().inSeconds();
             if(auto* ab=dynamic_cast<te::AudioClipBase*>(hitClip)) {
                 originalSpeed=ab->getSpeedRatio();
+                originalNumBeats=ab->getAutoTempo() ? ab->getLoopInfo().getNumBeats() : 0.0;
                 originalGainDB=ab->getGainDB();
                 const int handleMode=hitAudioHandle(e.getPosition(),bounds(originalStart,originalLength,index),*ab);
                 if(handleMode>0) {
@@ -844,9 +845,9 @@ public:
                     originalFade=handleMode==6?ab->getFadeIn().inSeconds():ab->getFadeOut().inSeconds();
                     if(changed) changed();repaint();return;
                 }
-            } else originalSpeed=1.0;
+            } else { originalSpeed=1.0; originalNumBeats=0.0; }
         } else if(hitAuto.isValid()) {
-            originalStart=hitAuto["start"];originalLength=hitAuto["length"];originalOffset=hitAuto["offset"];originalSpeed=1.0;
+            originalStart=hitAuto["start"];originalLength=hitAuto["length"];originalOffset=hitAuto["offset"];originalSpeed=1.0;originalNumBeats=0.0;
         }
         originLane=index;dragX=e.x;dragY=e.y;
         auto r=bounds(originalStart,originalLength,index);
@@ -965,10 +966,26 @@ public:
             else if(stretch) {
                 if(auto* ab=dynamic_cast<te::AudioClipBase*>(s.selectedClip.get())) {
                     double newLen=juce::jmax(.05,snapped(end+delta)-start);
-                    double newSpeed=juce::jlimit(.125,8.0,originalSpeed*(originalLength/newLen));
-                    ab->setTimeStretchMode(te::TimeStretcher::soundtouchBetter);
-                    ab->setSpeedRatio(newSpeed);
-                    ab->setLength(td(newLen),true);
+                    auto mode = ab->getTimeStretchMode();
+                    if (mode == te::TimeStretcher::disabled) mode = te::TimeStretcher::defaultMode;
+                    if (originalNumBeats <= 0.0) {
+                        s.setClipStretchMode(*ab, mode, true);
+                        originalNumBeats = ab->getLoopInfo().getNumBeats();
+                    }
+                    if (originalNumBeats > 0.0 && originalLength > 0.0) {
+                        auto info = ab->getLoopInfo();
+                        info.setNumBeats(juce::jlimit(0.0625, 4096.0, originalNumBeats * (newLen / originalLength)));
+                        ab->setLoopInfo(info);
+                        ab->setTimeStretchMode(mode);
+                        ab->setSyncType(te::Clip::syncBarsBeats);
+                        ab->setAutoTempo(true);
+                        ab->setLength(td(newLen), true);
+                    } else {
+                        double newSpeed=juce::jlimit(.125,8.0,originalSpeed*(originalLength/newLen));
+                        ab->setTimeStretchMode(mode);
+                        ab->setSpeedRatio(newSpeed);
+                        ab->setLength(td(newLen),true);
+                    }
                 } else s.selectedClip->setLength(td(juce::jmax(.02,snapped(end+delta)-start)),true);
             } else s.selectedClip->setLength(td(juce::jmax(.02,snapped(end+delta)-start)),true);
         } else {

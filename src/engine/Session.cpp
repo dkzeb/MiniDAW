@@ -103,12 +103,206 @@ bool Session::open(const File& f) {
     if (te::getAudioTracks(*edit).isEmpty()) addTrack(false);
     enableInputs();
     if (!f.existsAsFile()) edit->getTransport().setLoopRange({ tp(0), tp(8) });
-    engine.getPropertyStorage().getPropertiesFile().setValue("lastProject", f.getFullPathName());
+    if (!isUntitled())
+        engine.getPropertyStorage().getPropertiesFile().setValue("lastProject", f.getFullPathName());
     playlist->ensureMediaLanes(nullptr);
     playlist->applyLaneMutes();
     playlist->compileAutomation();
     message = file.getFileNameWithoutExtension();
     return true;
+}
+
+bool Session::isUntitled() const {
+    return file == File() || file.getFileNameWithoutExtension().equalsIgnoreCase("Untitled");
+}
+
+void Session::setBpm(double newBpm) {
+    if (!edit) return;
+    newBpm = jlimit(30.0, 300.0, newBpm);
+    if (auto* tempo = edit->tempoSequence.getTempo(0)) {
+        tempo->setBpm(newBpm);
+        edit->tempoSequence.updateTempoData();
+    }
+}
+
+void Session::setClipStretchMode(te::AudioClipBase& clip, te::TimeStretcher::Mode mode, bool enableAutoTempo) {
+    if (mode != te::TimeStretcher::disabled && enableAutoTempo) {
+        double sourceLen = clip.getSourceLength().inSeconds();
+        if (sourceLen <= 0.0) {
+            te::AudioFile af(engine, clip.getSourceFileReference().getFile());
+            sourceLen = af.getLength();
+        }
+        if ((!clip.getAutoTempo() || clip.getLoopInfo().getNumBeats() <= 0.0) && sourceLen > 0.0) {
+            const double curBpm = (edit && edit->tempoSequence.getTempo(0))
+                ? edit->tempoSequence.getTempo(0)->getBpm() : 120.0;
+            const double speed = jmax(0.01, clip.getSpeedRatio());
+            auto info = clip.getLoopInfo();
+            info.setNumBeats((sourceLen / speed) * curBpm / 60.0);
+            clip.setLoopInfo(info);
+            if (std::abs(speed - 1.0) > 1e-6)
+                clip.setSpeedRatio(1.0);
+        }
+        clip.setTimeStretchMode(mode);
+        clip.setSyncType(te::Clip::syncBarsBeats);
+        clip.setAutoTempo(true);
+    } else {
+        clip.setAutoTempo(false);
+        clip.setTimeStretchMode(mode);
+    }
+}
+
+void Session::fitClipToBars(te::AudioClipBase& clip, double targetBars, bool useLoopRegion) {
+    if (!edit || targetBars <= 0.0) return;
+    double sourceLen = clip.getSourceLength().inSeconds();
+    if (sourceLen <= 0.0) {
+        te::AudioFile af(engine, clip.getSourceFileReference().getFile());
+        sourceLen = af.getLength();
+    }
+    if (sourceLen <= 0.0) return;
+
+    const auto pos = clip.getPosition();
+    const auto& ts = edit->tempoSequence;
+    const double curBpm = ts.getTempo(0) ? ts.getTempo(0)->getBpm() : 120.0;
+    const auto& timeSig = ts.getTimeSigAt(pos.getStart());
+    const double beatsPerBar = jmax(1.0, (double)timeSig.numerator.get());
+    const double targetBeats = jlimit(0.25, 4096.0, targetBars * beatsPerBar);
+
+    auto mode = clip.getTimeStretchMode();
+    if (mode == te::TimeStretcher::disabled) mode = te::TimeStretcher::defaultMode;
+
+    // Effective full-source duration in current timeline seconds before this operation
+    double effSourceDur = sourceLen / jmax(0.01, clip.getSpeedRatio());
+    if (clip.getAutoTempo() && clip.getLoopInfo().getNumBeats() > 0.0 && curBpm > 0.0)
+        effSourceDur = clip.getLoopInfo().getNumBeats() * 60.0 / curBpm;
+    effSourceDur = jmax(0.01, effSourceDur);
+
+    const bool hasLoop = useLoopRegion && clip.isLooping() && clip.getLoopRange().getLength().inSeconds() > 0.01;
+    if (hasLoop) {
+        const auto lr = clip.getLoopRange();
+        const double loopStartFrac = jlimit(0.0, 0.99, lr.getStart().inSeconds() / effSourceDur);
+        const double loopLenFrac = jlimit(0.01, 1.0, lr.getLength().inSeconds() / effSourceDur);
+        const double newTotalBeats = jlimit(0.25, 16384.0, targetBeats / loopLenFrac);
+
+        auto info = clip.getLoopInfo();
+        info.setNumBeats(newTotalBeats);
+        clip.setLoopInfo(info);
+        clip.setSpeedRatio(1.0);
+        clip.setTimeStretchMode(mode);
+        clip.setSyncType(te::Clip::syncBarsBeats);
+        clip.setAutoTempo(true);
+
+        const double newLoopStartBeats = loopStartFrac * newTotalBeats;
+        clip.setLoopRangeBeats({ te::BeatPosition::fromBeats(newLoopStartBeats),
+                                 te::BeatPosition::fromBeats(newLoopStartBeats + targetBeats) });
+
+        // Keep clip length aligned to at least one full targetBars cycle (or exact targetBars if shorter/unlooped)
+        const auto startBeat = ts.toBeats(pos.getStart());
+        const auto barEnd = ts.toTime(startBeat + bd(targetBeats));
+        const double targetSec = jmax(0.05, (barEnd - pos.getStart()).inSeconds());
+        clip.setLength(td(targetSec), true);
+    } else {
+        const double offsetFrac = jlimit(0.0, 0.99, pos.getOffset().inSeconds() / effSourceDur);
+        const double activeFrac = jlimit(0.01, 1.0, pos.getLength().inSeconds() / effSourceDur);
+        const double newTotalBeats = jlimit(0.25, 16384.0, targetBeats / activeFrac);
+
+        auto info = clip.getLoopInfo();
+        info.setNumBeats(newTotalBeats);
+        clip.setLoopInfo(info);
+        clip.setSpeedRatio(1.0);
+        clip.setTimeStretchMode(mode);
+        clip.setSyncType(te::Clip::syncBarsBeats);
+        clip.setAutoTempo(true);
+
+        const auto startBeat = ts.toBeats(pos.getStart());
+        const auto newEnd = ts.toTime(startBeat + bd(targetBeats));
+        const double newOffsetSec = (offsetFrac * newTotalBeats) * 60.0 / jmax(1.0, curBpm);
+        clip.setPosition({ { pos.getStart(), newEnd }, td(newOffsetSec) });
+    }
+}
+
+void Session::scaleClipStretch(te::AudioClipBase& clip, double lengthMultiplier) {
+    if (!edit || lengthMultiplier <= 0.0) return;
+    lengthMultiplier = jlimit(0.125, 8.0, lengthMultiplier);
+    auto mode = clip.getTimeStretchMode();
+    if (mode == te::TimeStretcher::disabled) mode = te::TimeStretcher::defaultMode;
+    if (!clip.getAutoTempo() || clip.getLoopInfo().getNumBeats() <= 0.0)
+        setClipStretchMode(clip, mode, true);
+
+    const auto pos = clip.getPosition();
+    auto info = clip.getLoopInfo();
+    const double curBeats = info.getNumBeats();
+    if (curBeats > 0.0) {
+        info.setNumBeats(jlimit(0.25, 16384.0, curBeats * lengthMultiplier));
+        clip.setLoopInfo(info);
+    }
+    if (clip.isLooping()) {
+        const auto lbStart = clip.getLoopStartBeats().inBeats() * lengthMultiplier;
+        const auto lbLen = clip.getLoopLengthBeats().inBeats() * lengthMultiplier;
+        clip.setLoopRangeBeats({ te::BeatPosition::fromBeats(lbStart),
+                                 te::BeatPosition::fromBeats(lbStart + lbLen) });
+    }
+    clip.setTimeStretchMode(mode);
+    clip.setSyncType(te::Clip::syncBarsBeats);
+    clip.setAutoTempo(true);
+    const double newLen = jmax(0.05, pos.getLength().inSeconds() * lengthMultiplier);
+    const double newOffset = jmax(0.0, pos.getOffset().inSeconds() * lengthMultiplier);
+    clip.setPosition({ { pos.getStart(), pos.getStart() + td(newLen) }, td(newOffset) });
+}
+
+void Session::resetClipStretch(te::AudioClipBase& clip) {
+    const double curBpm = (edit && edit->tempoSequence.getTempo(0))
+        ? edit->tempoSequence.getTempo(0)->getBpm() : 120.0;
+    if (clip.getAutoTempo()) {
+        double sourceLen = clip.getSourceLength().inSeconds();
+        if (sourceLen <= 0.0) {
+            te::AudioFile af(engine, clip.getSourceFileReference().getFile());
+            sourceLen = af.getLength();
+        }
+        const double numBeats = clip.getLoopInfo().getNumBeats();
+        const double curSourceDur = (numBeats > 0.0 && curBpm > 0.0) ? (numBeats * 60.0 / curBpm) : 0.0;
+        clip.setAutoTempo(false);
+        clip.setSpeedRatio(1.0);
+        clip.setTimeStretchMode(te::TimeStretcher::disabled);
+        if (sourceLen > 0.0 && curSourceDur > 0.0)
+            clip.setLength(td(jmax(0.02, clip.getPosition().getLength().inSeconds() * (sourceLen / curSourceDur))), true);
+    } else {
+        const double oldSpeed = clip.getSpeedRatio();
+        clip.setSpeedRatio(1.0);
+        clip.setTimeStretchMode(te::TimeStretcher::disabled);
+        if (std::abs(oldSpeed - 1.0) > 1e-6)
+            clip.setLength(td(jmax(0.02, clip.getPosition().getLength().inSeconds() * oldSpeed)), true);
+    }
+}
+
+int Session::setAllClipsStretchMode(bool enable, te::TimeStretcher::Mode mode) {
+    if (!edit) return 0;
+    int count = 0;
+    const auto effectiveMode = enable
+        ? (mode == te::TimeStretcher::disabled ? te::TimeStretcher::defaultMode : mode)
+        : te::TimeStretcher::disabled;
+    for (auto* t : te::getAudioTracks(*edit)) {
+        for (auto* c : t->getClips()) {
+            if (auto* ab = dynamic_cast<te::AudioClipBase*>(c)) {
+                setClipStretchMode(*ab, effectiveMode, enable);
+                ++count;
+            }
+        }
+    }
+    return count;
+}
+
+int Session::resetAllClipsStretch() {
+    if (!edit) return 0;
+    int count = 0;
+    for (auto* t : te::getAudioTracks(*edit)) {
+        for (auto* c : t->getClips()) {
+            if (auto* ab = dynamic_cast<te::AudioClipBase*>(c)) {
+                resetClipStretch(*ab);
+                ++count;
+            }
+        }
+    }
+    return count;
 }
 
 bool Session::monoAudioInputs() const {
@@ -233,6 +427,10 @@ double Session::projectLength() const {
 }
 
 bool Session::save() {
+    if (isUntitled() && file.existsAsFile()) {
+        message = "Untitled project cannot be overwritten; use Save As";
+        return false;
+    }
     if (playlist) {
         playlist->ensureMediaLanes(nullptr);
         playlist->applyLaneMutes();
@@ -242,13 +440,42 @@ bool Session::save() {
     TemporaryFile temporary(file);
     auto xml = edit->state.createXml();
     bool ok = xml && xml->writeTo(temporary.getFile());
-    if (ok && file.existsAsFile())
+    if (ok && file.existsAsFile() && !isUntitled())
         ok = file.copyFileTo(file.withFileExtension("tracktionedit.backup"));
     if (ok)
         ok = temporary.overwriteTargetFileWithTemporary();
     if (ok)
         te::EditFileOperations(*edit).deleteTempVersion();
     message = ok ? "Saved: " + file.getFileName() : "ERROR: project could not be saved";
+    return ok;
+}
+
+bool Session::saveAs(const File& targetFile) {
+    if (!edit || targetFile == File()) return false;
+    if (targetFile.getFileNameWithoutExtension().equalsIgnoreCase("Untitled")) {
+        message = "Choose a project name other than Untitled";
+        return false;
+    }
+    if (targetFile.getParentDirectory().createDirectory().failed()) {
+        message = "Cannot create project directory";
+        return false;
+    }
+    // Copy any recorded/imported media from the old session folder into the new project folder.
+    const auto oldMedia = file.getParentDirectory().getChildFile("Media");
+    const auto newMedia = targetFile.getParentDirectory().getChildFile("Media");
+    if (oldMedia != newMedia && oldMedia.isDirectory()) {
+        newMedia.createDirectory();
+        for (const auto& mediaFile : oldMedia.findChildFiles(File::findFiles, false)) {
+            auto dest = newMedia.getChildFile(mediaFile.getFileName());
+            if (!dest.existsAsFile()) mediaFile.copyFileTo(dest);
+        }
+    }
+    file = targetFile;
+    edit->editFileRetriever = [targetFile] { return targetFile; };
+    edit->filePathResolver = [targetFile](const String& path) { return targetFile.getParentDirectory().getChildFile(path); };
+    const bool ok = save();
+    if (ok)
+        engine.getPropertyStorage().getPropertiesFile().setValue("lastProject", targetFile.getFullPathName());
     return ok;
 }
 
