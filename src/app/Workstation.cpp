@@ -79,6 +79,7 @@ Workstation::~Workstation() {
     if (auto* wo = s.engine.getDeviceManager().getWaveOutDevice(0))
         wo->levelMeasurer.removeClient(masterClient);
     arrangement.removeKeyListener(this);
+    detachSessionUI();
     windowManager.closeAll();
     if (s.edit) {
         s.edit->state.removeListener(this);
@@ -902,13 +903,15 @@ void Workstation::showCategory(int category, Component* anchor) {
         menu.addSeparator();
         menu.addItem(cmdMidiNoteTools, "MIDI note tools...", dynamic_cast<te::MidiClip*>(s.selectedClip.get()) != nullptr);
     } else if (category == 2) {
-        menuCommand(menu, cmdAddLane, "Empty playlist lane");
+        menuCommand(menu, cmdNewMidiClip, "New MIDI clip");
+        menuCommand(menu, cmdAutomationClip, "New automation clip...");
+        menuCommand(menu, cmdImportMedia, "Import audio / MIDI...");
         menu.addSeparator();
-        menuCommand(menu, cmdAddAudioTrack, "Audio source + lane");
-        menuCommand(menu, cmdAddInstrumentTrack, "Instrument source (4OSC) + lane");
-        menuCommand(menu, cmdNewMidiClip, "MIDI clip on selected lane");
-        menuCommand(menu, cmdAutomationClip, "Automation clip...");
-        menuCommand(menu, cmdMixerBus, "Mixer bus (no lane)");
+        menuCommand(menu, cmdAddInstrumentTrack, "New instrument (4OSC)");
+        menuCommand(menu, cmdAddAudioTrack, "New audio input");
+        menu.addSeparator();
+        menuCommand(menu, cmdMixerBus, "New mixer channel");
+        menuCommand(menu, cmdCreateSendBus, "New send bus");
     } else if (category == 3) {
         menu.addItem(cmdToggleBrowser, "Browser", true, windowManager.isBrowserFloating() ? windowManager.isBrowserFloatingVisible() : browserVisible);
         menu.addItem(cmdDockBrowser, windowManager.isBrowserFloating() ? "Dock Browser" : browser.dockRight ? "Dock Browser Left" : "Dock Browser Right");
@@ -1148,7 +1151,7 @@ void Workstation::showClipMenu(Component* anchor) {
     if (!clips.isEmpty())
         menu.addItem(cmdRouteSource, total > 1 ? "Route all to instrument / mixer channel..." : "Route to instrument / mixer channel...");
     if (total == 1 && !clips.isEmpty())
-        menu.addItem(cmdOpenPiano, "Open piano roll", dynamic_cast<te::MidiClip*>(clips[0]) != nullptr);
+        menu.addItem(cmdOpenPiano, "Open piano roll", dynamic_cast<te::MidiClip*>(clips[0].get()) != nullptr);
     menuCommand(menu, cmdSplitClip, "Split at playhead");
     menuCommand(menu, cmdLoopSelection, total > 1 ? "Loop selected region" : "Loop this clip");
 
@@ -1280,6 +1283,7 @@ void Workstation::detachSessionUI() {
     browser.stopPreview();
     s.selectedAutomation = {};
     windowManager.closeSessionWindows();
+    inspector.clearSelection();
     inspector.clearPlugins();
     mixer.clear();
     timeline.reset();
@@ -1729,39 +1733,73 @@ void Workstation::pasteClip() {
 
 void Workstation::showLaneMenu() {
     PopupMenu menu;
-    menu.addSectionHeader(s.playlist->lane(s.selectedLane)["name"].toString());
-    menu.addItem(cmdRenameLane, "Rename lane...");
+    const int idx = s.selectedLane;
+    auto lane = s.playlist->lane(idx);
+    menu.addSectionHeader(lane["name"].toString());
+    menu.addItem(cmdRenameLane, "Rename track...");
+    menu.addSeparator();
+
+    const bool isSub = s.playlist->isSubLane(idx);
+    menu.addItem(1420, "Group with track above (Sub-track)", idx > 0, isSub);
+    if (s.playlist->hasSubLanes(idx))
+        menu.addItem(1421, s.playlist->isCollapsed(idx) ? "Expand sub-tracks" : "Collapse sub-tracks");
+    menu.addItem(1422, "Insert track above");
+    menu.addItem(1423, "Move track up", idx > 0);
+    menu.addItem(1424, "Move track down", idx + 1 < s.playlist->numLanes());
+    menu.addSeparator();
+
     PopupMenu colours;
     static constexpr const char* names[] { "Turquoise", "Amber", "Lavender", "Green", "Purple", "Gold" };
-    auto lane = s.playlist->lane(s.selectedLane);
     colours.addItem(1400, "Automatic", true, !lane.hasProperty("colourIndex"));
     for (int i = 0; i < 6; ++i)
         colours.addColouredItem(1401 + i, names[i], Palette::channelColour(i), true, (int)lane.getProperty("colourIndex", -1) == i);
     PopupMenu icons;
-    icons.addItem(1410, "Lane number", true, !lane.hasProperty("icon"));
+    icons.addItem(1410, "Track number", true, !lane.hasProperty("icon"));
     icons.addItem(1411, "Audio", true, lane["icon"].toString() == "Mixer");
     icons.addItem(1412, "MIDI", true, lane["icon"].toString() == "Piano");
     icons.addItem(1413, "Automation", true, lane["icon"].toString() == "Playlist");
-    menu.addSubMenu("Lane icon", icons);
-    menu.addSubMenu("Lane colour", colours);
-    menuCommand(menu, cmdAddLane, "Add empty lane");
+    menu.addSubMenu("Track icon", icons);
+    menu.addSubMenu("Track colour", colours);
     menu.addSeparator();
     menuCommand(menu, cmdNewMidiClip, "New MIDI clip here");
     menuCommand(menu, cmdAutomationClip, "New automation clip...");
-    menu.showMenuAsync(PopupMenu::Options(), [safe = SafePointer<Workstation>(this), state = s.edit->state, lane](int id) mutable {
+    menu.showMenuAsync(PopupMenu::Options(), [safe = SafePointer<Workstation>(this), state = s.edit->state, lane, idx](int id) mutable {
         if (!safe || !id || safe->s.edit->state != state) return;
         if (id >= 1400 && id <= 1406) {
             if (!lane.getParent().isValid()) return;
-            safe->transaction("Change lane colour");
+            safe->transaction("Change track colour");
             if (id == 1400) lane.removeProperty("colourIndex", safe->s.playlist->undo());
             else lane.setProperty("colourIndex", id - 1401, safe->s.playlist->undo());
             safe->refresh();
         } else if (id >= 1410 && id <= 1413) {
             if (!lane.getParent().isValid()) return;
-            safe->transaction("Change lane icon");
+            safe->transaction("Change track icon");
             static constexpr const char* iconNames[] { "Mixer", "Piano", "Playlist" };
             if (id == 1410) lane.removeProperty("icon", safe->s.playlist->undo());
             else lane.setProperty("icon", iconNames[id - 1411], safe->s.playlist->undo());
+            safe->refresh();
+        } else if (id == 1420) {
+            safe->transaction("Toggle sub-track");
+            safe->s.playlist->setSubLane(idx, !safe->s.playlist->isSubLane(idx), safe->s.playlist->undo());
+            safe->s.playlist->applyLaneMutes();
+            safe->refresh();
+        } else if (id == 1421) {
+            safe->transaction("Collapse / expand sub-tracks");
+            safe->s.playlist->setCollapsed(idx, !safe->s.playlist->isCollapsed(idx), safe->s.playlist->undo());
+            safe->refresh();
+        } else if (id == 1422) {
+            safe->transaction("Insert playlist track");
+            safe->s.selectedLane = safe->s.playlist->insertLaneAt(idx, {}, safe->s.playlist->undo());
+            safe->refresh();
+        } else if (id == 1423) {
+            safe->transaction("Move playlist track up");
+            if (safe->s.playlist->moveLane(idx, idx - 1, safe->s.playlist->undo()))
+                safe->s.selectedLane = idx - 1;
+            safe->refresh();
+        } else if (id == 1424) {
+            safe->transaction("Move playlist track down");
+            if (safe->s.playlist->moveLane(idx, idx + 1, safe->s.playlist->undo()))
+                safe->s.selectedLane = idx + 1;
             safe->refresh();
         } else if (id == cmdRenameLane) {
             safe->renameLane();

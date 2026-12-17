@@ -1,4 +1,5 @@
 #pragma once
+#include "engine/SpectrumTapPlugin.h"
 #include <JuceHeader.h>
 #include <tracktion_engine/tracktion_engine.h>
 #include <array>
@@ -9,7 +10,8 @@ namespace minidaw {
 class EqualiserEditor : public juce::Component,
                         private tracktion::AutomatableParameter::Listener,
                         private juce::ValueTree::Listener,
-                        private juce::AsyncUpdater {
+                        private juce::AsyncUpdater,
+                        private juce::Timer {
 public:
     explicit EqualiserEditor(tracktion::EqualiserPlugin& plugin)
         : eq(plugin) {
@@ -51,16 +53,22 @@ public:
         qKnob.onDragStart    = [this] { beginEdit("EQ Q"); };
 
         freqKnob.onValueChange = [this] {
-            if (!syncingControls)
+            if (!syncingControls) {
                 bands[(size_t)selectedBand].freq->setParameter((float)freqKnob.getValue(), juce::sendNotification);
+                repaint();
+            }
         };
         gainKnob.onValueChange = [this] {
-            if (!syncingControls)
+            if (!syncingControls) {
                 bands[(size_t)selectedBand].gain->setParameter((float)gainKnob.getValue(), juce::sendNotification);
+                repaint();
+            }
         };
         qKnob.onValueChange = [this] {
-            if (!syncingControls)
+            if (!syncingControls) {
                 bands[(size_t)selectedBand].q->setParameter((float)qKnob.getValue(), juce::sendNotification);
+                repaint();
+            }
         };
 
         for (auto* label : {&freqLabel, &gainLabel, &qLabel}) {
@@ -88,16 +96,65 @@ public:
         setSize(680, 400);
         selectBand(0);
         syncFromPlugin();
+
+        smoothedSpectrumDb.fill(-90.0f);
+        if (auto p = eq.edit.getPluginCache().createNewPlugin(SpectrumTapPlugin::xmlTypeName, {})) {
+            tapPlugin = dynamic_cast<SpectrumTapPlugin*>(p.get());
+            if (tapPlugin != nullptr) {
+                if (auto* ownerTrack = eq.getOwnerTrack()) {
+                    const int eqIdx = ownerTrack->pluginList.indexOf(&eq);
+                    ownerTrack->pluginList.insertPlugin(p, eqIdx >= 0 ? eqIdx + 1 : -1, nullptr);
+                } else {
+                    const int eqIdx = eq.edit.getMasterPluginList().indexOf(&eq);
+                    eq.edit.getMasterPluginList().insertPlugin(p, eqIdx >= 0 ? eqIdx + 1 : -1, nullptr);
+                }
+            }
+        }
+        startTimerHz(30);
     }
 
     ~EqualiserEditor() override {
+        stopTimer();
         cancelPendingUpdate();
+        if (tapPlugin != nullptr) {
+            tapPlugin->deleteFromParent();
+            tapPlugin = nullptr;
+        }
         eq.state.removeListener(this);
         for (auto& b : bands) {
             b.freq->removeListener(this);
             b.gain->removeListener(this);
             b.q->removeListener(this);
         }
+    }
+
+    static double biquadMagnitudeDb(const juce::IIRCoefficients& c, double freqHz, double sampleRate) {
+        const double w = 2.0 * juce::MathConstants<double>::pi * freqHz / juce::jmax(1000.0, sampleRate);
+        const double cw = std::cos(w), sw = std::sin(w);
+        const double c2w = std::cos(2.0 * w), s2w = std::sin(2.0 * w);
+        const double b0 = c.coefficients[0], b1 = c.coefficients[1], b2 = c.coefficients[2];
+        const double a1 = c.coefficients[3], a2 = c.coefficients[4];
+        const double numRe = b0 + b1 * cw + b2 * c2w;
+        const double numIm = -b1 * sw - b2 * s2w;
+        const double denRe = 1.0 + a1 * cw + a2 * c2w;
+        const double denIm = -a1 * sw - a2 * s2w;
+        const double magSq = (numRe * numRe + numIm * numIm) / juce::jmax(1e-24, denRe * denRe + denIm * denIm);
+        return 10.0 * std::log10(juce::jmax(1e-12, magSq));
+    }
+
+    static juce::IIRCoefficients makeBandCoefficients(int bandIndex, double sampleRate, float freqHz, float q, float gainDb) {
+        const double sr = juce::jmax(8000.0, sampleRate);
+        const double f = juce::jlimit(10.0, sr * 0.45, (double)freqHz);
+        const double qClamped = juce::jmax(0.05, (double)q);
+        const float linearGain = juce::Decibels::decibelsToGain(gainDb);
+        if (bandIndex == 0) return juce::IIRCoefficients::makeLowShelf(sr, f, qClamped, linearGain);
+        if (bandIndex == 3) return juce::IIRCoefficients::makeHighShelf(sr, f, qClamped, linearGain);
+        return juce::IIRCoefficients::makePeakFilter(sr, f, qClamped, linearGain);
+    }
+
+    static double bandMagnitudeDb(int bandIndex, double sampleRate, float bandFreq, float bandQ, float bandGainDb, double evalFreqHz) {
+        if (std::abs(bandGainDb) < 1e-4f) return 0.0;
+        return biquadMagnitudeDb(makeBandCoefficients(bandIndex, sampleRate, bandFreq, bandQ, bandGainDb), evalFreqHz, sampleRate);
     }
 
     void paint(juce::Graphics& g) override {
@@ -146,19 +203,54 @@ public:
             }
         }
 
-        // Combined EQ response curve
+        // Exact analytical biquad frequency response per band + combined curve
+        const double devSr = eq.engine.getDeviceManager().getSampleRate();
+        const double sr = devSr > 0.0 ? devSr : 48000.0;
+        std::array<juce::IIRCoefficients, 4> coeffs;
+        std::array<bool, 4> bandActiveGain {};
+        for (int bIdx = 0; bIdx < 4; ++bIdx) {
+            const auto& b = bands[(size_t)bIdx];
+            const float gDb = b.gain->getCurrentValue();
+            bandActiveGain[(size_t)bIdx] = std::abs(gDb) > 0.01f;
+            if (bandActiveGain[(size_t)bIdx])
+                coeffs[(size_t)bIdx] = makeBandCoefficients(bIdx, sr, b.freq->getCurrentValue(), b.q->getCurrentValue(), gDb);
+        }
+
+        const int focusBand = draggingBand >= 0 ? draggingBand : (hoveredBand >= 0 ? hoveredBand : selectedBand);
+        const float zeroY = gainToY(0.0f, plot);
+        const int steps = juce::jmax(96, (int)plot.getWidth() / 2);
+
+        std::array<juce::Path, 4> bandPaths;
+        juce::Path focusFillPath;
         juce::Path curvePath;
         juce::Path fillPath;
-        const float zeroY = gainToY(0.0f, plot);
-        const int steps = juce::jmax(64, (int)plot.getWidth() / 2);
+
         for (int i = 0; i <= steps; ++i) {
-            float norm = (float)i / (float)steps;
-            float x = plot.getX() + norm * plot.getWidth();
-            float f = xToFreq(x, plot);
-            float db = juce::jlimit(tracktion::EqualiserPlugin::minGain,
-                                    tracktion::EqualiserPlugin::maxGain,
-                                    eq.getDBGainAtFrequency(f));
-            float y = gainToY(db, plot);
+            const float norm = (float)i / (float)steps;
+            const float x = plot.getX() + norm * plot.getWidth();
+            const float f = xToFreq(x, plot);
+            double totalDb = 0.0;
+            for (int bIdx = 0; bIdx < 4; ++bIdx) {
+                const double bDb = bandActiveGain[(size_t)bIdx] ? biquadMagnitudeDb(coeffs[(size_t)bIdx], f, sr) : 0.0;
+                totalDb += bDb;
+                const float by = gainToY(juce::jlimit(tracktion::EqualiserPlugin::minGain,
+                                                      tracktion::EqualiserPlugin::maxGain,
+                                                      (float)bDb), plot);
+                if (i == 0) {
+                    bandPaths[(size_t)bIdx].startNewSubPath(x, by);
+                    if (bIdx == focusBand) {
+                        focusFillPath.startNewSubPath(x, zeroY);
+                        focusFillPath.lineTo(x, by);
+                    }
+                } else {
+                    bandPaths[(size_t)bIdx].lineTo(x, by);
+                    if (bIdx == focusBand) focusFillPath.lineTo(x, by);
+                }
+            }
+            const float clampedTotal = juce::jlimit(tracktion::EqualiserPlugin::minGain,
+                                                    tracktion::EqualiserPlugin::maxGain,
+                                                    (float)totalDb);
+            const float y = gainToY(clampedTotal, plot);
             if (i == 0) {
                 curvePath.startNewSubPath(x, y);
                 fillPath.startNewSubPath(x, zeroY);
@@ -168,13 +260,69 @@ public:
                 fillPath.lineTo(x, y);
             }
         }
+        focusFillPath.lineTo(plot.getRight(), zeroY);
+        focusFillPath.closeSubPath();
         fillPath.lineTo(plot.getRight(), zeroY);
         fillPath.closeSubPath();
 
+        // Live post-EQ FFT audio spectrum in the background
+        if (spectrumVisible) {
+            const double specSr = tapPlugin ? tapPlugin->currentSampleRate() : sr;
+            const int numBins = fftSize / 2;
+            juce::Path specLine, specFill;
+            const int specSteps = juce::jmax(96, (int)plot.getWidth() / 2);
+            for (int i = 0; i <= specSteps; ++i) {
+                const float norm = (float)i / (float)specSteps;
+                const float x = plot.getX() + norm * plot.getWidth();
+                const float f = xToFreq(x, plot);
+                const float binF = juce::jlimit(1.0f, (float)(numBins - 2), (float)(f * (double)fftSize / juce::jmax(1000.0, specSr)));
+                const int b0 = (int)binF;
+                const float frac = binF - (float)b0;
+                const float db = smoothedSpectrumDb[(size_t)b0] * (1.0f - frac)
+                               + smoothedSpectrumDb[(size_t)(b0 + 1)] * frac;
+                const float dbNorm = juce::jlimit(0.0f, 1.0f, (db + 84.0f) / 84.0f);
+                const float y = plot.getBottom() - dbNorm * plot.getHeight();
+                if (i == 0) {
+                    specLine.startNewSubPath(x, y);
+                    specFill.startNewSubPath(x, plot.getBottom());
+                    specFill.lineTo(x, y);
+                } else {
+                    specLine.lineTo(x, y);
+                    specFill.lineTo(x, y);
+                }
+            }
+            specFill.lineTo(plot.getRight(), plot.getBottom());
+            specFill.closeSubPath();
+
+            juce::ColourGradient grad(juce::Colour(0xff4ea8de).withAlpha(0.32f), plot.getX(), plot.getY(),
+                                      juce::Colour(0xff2bd5ad).withAlpha(0.05f), plot.getX(), plot.getBottom(), false);
+            g.setGradientFill(grad);
+            g.fillPath(specFill);
+            g.setColour(juce::Colour(0xff6ec6f5).withAlpha(0.55f));
+            g.strokePath(specLine, juce::PathStrokeType(1.3f));
+        }
+
+        // Draw subtle background curves for non-focused active bands
+        for (int bIdx = 0; bIdx < 4; ++bIdx) {
+            if (bIdx == focusBand || !bandActiveGain[(size_t)bIdx]) continue;
+            g.setColour(bands[(size_t)bIdx].colour.withAlpha(0.32f));
+            g.strokePath(bandPaths[(size_t)bIdx], juce::PathStrokeType(1.2f));
+        }
+
+        // Draw focused/active band response fill + curve in the background
+        if (bandActiveGain[(size_t)focusBand]) {
+            const auto focusCol = bands[(size_t)focusBand].colour;
+            g.setColour(focusCol.withAlpha(0.18f));
+            g.fillPath(focusFillPath);
+            g.setColour(focusCol.withAlpha(0.75f));
+            g.strokePath(bandPaths[(size_t)focusBand], juce::PathStrokeType(1.6f));
+        }
+
+        // Draw combined 4-band EQ response curve on top
         g.setColour(juce::Colour(0xff2bd5ad).withAlpha(0.14f));
         g.fillPath(fillPath);
         g.setColour(juce::Colour(0xff2bd5ad));
-        g.strokePath(curvePath, juce::PathStrokeType(2.2f));
+        g.strokePath(curvePath, juce::PathStrokeType(2.3f));
 
         // Band handles
         for (int i = 0; i < 4; ++i) {
@@ -298,6 +446,7 @@ public:
         auto& b = bands[(size_t)draggingBand];
         b.freq->setParameter(f, juce::sendNotification);
         b.gain->setParameter(g, juce::sendNotification);
+        repaint();
     }
 
     void mouseUp(const juce::MouseEvent&) override {
@@ -330,6 +479,7 @@ public:
                                    b.q->getCurrentValue() + wheel.deltaY * 0.45f);
         beginEdit("EQ Q");
         b.q->setParameter(nextQ, juce::sendNotification);
+        repaint();
     }
 
 private:
@@ -354,6 +504,50 @@ private:
     int hoveredBand = -1;
     int draggingBand = -1;
     bool syncingControls = false;
+
+    static constexpr int fftOrder = 11;
+    static constexpr int fftSize = 1 << fftOrder;
+    juce::dsp::FFT fft { fftOrder };
+    juce::dsp::WindowingFunction<float> window { fftSize, juce::dsp::WindowingFunction<float>::hann };
+    std::array<float, fftSize * 2> fftData {};
+    std::array<float, fftSize / 2> smoothedSpectrumDb {};
+    SpectrumTapPlugin* tapPlugin = nullptr;
+    uint32_t lastTapWriteIndex = 0;
+    bool spectrumVisible = false;
+
+    void timerCallback() override {
+        if (!isShowing() || tapPlugin == nullptr) return;
+        const uint32_t w = tapPlugin->currentWriteIndex();
+        const bool hasNewAudio = (w != lastTapWriteIndex);
+        lastTapWriteIndex = w;
+
+        bool anyEnergy = false;
+        if (hasNewAudio) {
+            fftData.fill(0.0f);
+            tapPlugin->copyLatestSamples(fftData.data(), fftSize);
+            window.multiplyWithWindowingTable(fftData.data(), fftSize);
+            fft.performFrequencyOnlyForwardTransform(fftData.data());
+
+            const float scale = 2.0f / (float)fftSize;
+            for (int i = 0; i < fftSize / 2; ++i) {
+                const float mag = fftData[(size_t)i] * scale;
+                const float db = juce::jlimit(-90.0f, 0.0f, juce::Decibels::gainToDecibels(mag, -90.0f));
+                float& cur = smoothedSpectrumDb[(size_t)i];
+                cur = db > cur ? (cur * 0.35f + db * 0.65f) : (cur * 0.84f + db * 0.16f);
+                if (cur > -82.0f) anyEnergy = true;
+            }
+        } else if (spectrumVisible) {
+            for (float& cur : smoothedSpectrumDb) {
+                cur = juce::jmax(-90.0f, cur - 3.5f);
+                if (cur > -82.0f) anyEnergy = true;
+            }
+        }
+
+        if (anyEnergy || spectrumVisible) {
+            spectrumVisible = anyEnergy;
+            repaint(plotBounds().toNearestInt());
+        }
+    }
 
     juce::Rectangle<float> plotBounds() const {
         auto r = getLocalBounds().reduced(10);

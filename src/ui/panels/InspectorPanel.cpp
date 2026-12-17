@@ -13,7 +13,7 @@ InspectedKind InspectorPanel::classifySelection(const InspectorSelection& sel, b
     const int total = sel.clips.size() + sel.autos.size();
     if (total > 1) return InspectedKind::MultiSelection;
     if (sel.clips.size() == 1 && sel.clips[0] != nullptr) {
-        if (dynamic_cast<te::MidiClip*>(sel.clips[0])) return InspectedKind::MidiClip;
+        if (dynamic_cast<te::MidiClip*>(sel.clips[0].get())) return InspectedKind::MidiClip;
         return InspectedKind::AudioClip;
     }
     if (sel.autos.size() == 1 && sel.autos[0].isValid())
@@ -78,11 +78,12 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
         if (syncing) return;
         const auto text = objNameEditor.getText().trim();
         if (text.isEmpty()) return;
-        if ((activeKind == InspectedKind::AudioClip || activeKind == InspectedKind::MidiClip)
-            && !currentSelection.clips.isEmpty() && currentSelection.clips[0]) {
-            beginTransaction("Rename clip");
-            currentSelection.clips[0]->setName(text);
-            if (onRefreshNeeded) onRefreshNeeded();
+        if ((activeKind == InspectedKind::AudioClip || activeKind == InspectedKind::MidiClip)) {
+            if (auto* c = activeClip()) {
+                beginTransaction("Rename clip");
+                c->setName(text);
+                if (onRefreshNeeded) onRefreshNeeded();
+            }
         } else if (activeKind == InspectedKind::Lane && s.playlist) {
             auto lane = s.playlist->lane(currentSelection.selectedLane);
             if (lane.isValid()) {
@@ -96,8 +97,8 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
 
     waveformPreview.onBeginTransaction = [this](const String& name) { beginTransaction(name); };
     waveformPreview.onStartFracChanged = [this](double startFrac) {
-        if (syncing || currentSelection.clips.isEmpty()) return;
-        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+        if (syncing) return;
+        if (auto* ab = activeAudioClip()) {
             const double effDur = effectiveSourceDuration(*ab);
             const auto pos = ab->getPosition();
             const double oldOffset = pos.getOffset().inSeconds();
@@ -112,8 +113,8 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
         }
     };
     waveformPreview.onEndFracChanged = [this](double endFrac) {
-        if (syncing || currentSelection.clips.isEmpty()) return;
-        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+        if (syncing) return;
+        if (auto* ab = activeAudioClip()) {
             const double effDur = effectiveSourceDuration(*ab);
             const auto pos = ab->getPosition();
             const double offset = pos.getOffset().inSeconds();
@@ -126,8 +127,8 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
         }
     };
     waveformPreview.onLoopRangeFracChanged = [this](double lStartFrac, double lEndFrac) {
-        if (syncing || currentSelection.clips.isEmpty()) return;
-        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+        if (syncing) return;
+        if (auto* ab = activeAudioClip()) {
             const double effDur = effectiveSourceDuration(*ab);
             const double lStart = jlimit(0.0, jmax(0.0, effDur - 0.02), lStartFrac * effDur);
             const double lEnd = jlimit(lStart + 0.02, effDur, lEndFrac * effDur);
@@ -145,8 +146,8 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
     clipStartSlider.setTooltip("Clip start offset inside source audio (seconds)");
     clipStartSlider.onDragStart = [this] { beginTransaction("Clip start offset"); };
     clipStartSlider.onValueChange = [this] {
-        if (syncing || currentSelection.clips.isEmpty()) return;
-        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+        if (syncing) return;
+        if (auto* ab = activeAudioClip()) {
             const auto pos = ab->getPosition();
             const double oldOffset = pos.getOffset().inSeconds();
             const double oldEndInSrc = oldOffset + pos.getLength().inSeconds();
@@ -166,8 +167,8 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
     clipEndSlider.setTooltip("Clip stop point inside source audio (seconds)");
     clipEndSlider.onDragStart = [this] { beginTransaction("Clip end point"); };
     clipEndSlider.onValueChange = [this] {
-        if (syncing || currentSelection.clips.isEmpty()) return;
-        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+        if (syncing) return;
+        if (auto* ab = activeAudioClip()) {
             const double offset = ab->getPosition().getOffset().inSeconds();
             const double newLen = jmax(0.02, clipEndSlider.getValue() - offset);
             ab->setLength(td(newLen), true);
@@ -180,8 +181,8 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
 
     clipLoopToggle.setTooltip("Enable internal loop points on this audio clip");
     clipLoopToggle.onClick = [this] {
-        if (syncing || currentSelection.clips.isEmpty()) return;
-        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+        if (syncing) return;
+        if (auto* ab = activeAudioClip()) {
             beginTransaction("Toggle clip loop");
             if (clipLoopToggle.getToggleState()) {
                 const double effDur = effectiveSourceDuration(*ab);
@@ -206,8 +207,8 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
     clipLoopInSlider.setTooltip("Clip loop start point (seconds)");
     clipLoopInSlider.onDragStart = [this] { beginTransaction("Clip loop in"); };
     clipLoopInSlider.onValueChange = [this] {
-        if (syncing || currentSelection.clips.isEmpty()) return;
-        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+        if (syncing) return;
+        if (auto* ab = activeAudioClip()) {
             const auto lr = ab->getLoopRange();
             const double effDur = effectiveSourceDuration(*ab);
             const double lEnd = jmax(0.04, lr.getEnd().inSeconds());
@@ -226,8 +227,8 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
     clipLoopOutSlider.setTooltip("Clip loop end point (seconds)");
     clipLoopOutSlider.onDragStart = [this] { beginTransaction("Clip loop out"); };
     clipLoopOutSlider.onValueChange = [this] {
-        if (syncing || currentSelection.clips.isEmpty()) return;
-        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+        if (syncing) return;
+        if (auto* ab = activeAudioClip()) {
             const auto lr = ab->getLoopRange();
             const double lStart = lr.getStart().inSeconds();
             const double lEnd = jmax(lStart + 0.02, clipLoopOutSlider.getValue());
@@ -242,10 +243,10 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
     auto wireFitBars = [this](TextButton& btn, double bars) {
         btn.setTooltip("Time-stretch clip (or active loop region) to " + String(bars, 0) + " bar(s) at project tempo");
         btn.onClick = [this, bars] {
-            if (currentSelection.clips.isEmpty()) return;
-            if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+            if (auto* ab = activeAudioClip()) {
                 beginTransaction("Fit clip to " + String(bars, 0) + " bar(s)");
                 s.fitClipToBars(*ab, bars, true);
+                s.message = "Stretched clip to " + String(bars, 0) + " bar(s)";
                 syncing = true;
                 refreshAudioClipControls(*ab);
                 syncing = false;
@@ -261,8 +262,7 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
 
     stretchHalfBtn.setTooltip("Half length / 2x playback speed (tempo-locked)");
     stretchHalfBtn.onClick = [this] {
-        if (currentSelection.clips.isEmpty()) return;
-        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+        if (auto* ab = activeAudioClip()) {
             beginTransaction("Half clip length (2x speed)");
             s.scaleClipStretch(*ab, 0.5);
             syncing = true;
@@ -273,8 +273,7 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
     };
     stretchDoubleBtn.setTooltip("Double length / 0.5x playback speed (tempo-locked)");
     stretchDoubleBtn.onClick = [this] {
-        if (currentSelection.clips.isEmpty()) return;
-        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+        if (auto* ab = activeAudioClip()) {
             beginTransaction("Double clip length (0.5x speed)");
             s.scaleClipStretch(*ab, 2.0);
             syncing = true;
@@ -285,8 +284,7 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
     };
     stretchResetBtn.setTooltip("Reset clip time-stretch to 1.0x");
     stretchResetBtn.onClick = [this] {
-        if (currentSelection.clips.isEmpty()) return;
-        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+        if (auto* ab = activeAudioClip()) {
             beginTransaction("Reset audio stretch");
             s.resetClipStretch(*ab);
             syncing = true;
@@ -302,8 +300,8 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
     clipGainSlider.setTextBoxStyle(Slider::TextBoxRight, false, 52, 20);
     clipGainSlider.onDragStart = [this] { beginTransaction("Clip gain"); };
     clipGainSlider.onValueChange = [this] {
-        if (syncing || currentSelection.clips.isEmpty()) return;
-        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+        if (syncing) return;
+        if (auto* ab = activeAudioClip()) {
             ab->setGainDB((float)clipGainSlider.getValue());
             if (onRefreshNeeded) onRefreshNeeded();
         }
@@ -316,8 +314,8 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
     clipPitchSlider.setTooltip("Pitch shift in semitones (double-click to reset to 0)");
     clipPitchSlider.onDragStart = [this] { beginTransaction("Clip pitch"); };
     clipPitchSlider.onValueChange = [this] {
-        if (syncing || currentSelection.clips.isEmpty()) return;
-        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+        if (syncing) return;
+        if (auto* ab = activeAudioClip()) {
             ab->setPitchChange((float)clipPitchSlider.getValue());
             if (onRefreshNeeded) onRefreshNeeded();
         }
@@ -327,8 +325,8 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
     clipFadeInSlider.setTextBoxStyle(Slider::TextBoxRight, false, 48, 20);
     clipFadeInSlider.onDragStart = [this] { beginTransaction("Clip fade in"); };
     clipFadeInSlider.onValueChange = [this] {
-        if (syncing || currentSelection.clips.isEmpty()) return;
-        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+        if (syncing) return;
+        if (auto* ab = activeAudioClip()) {
             const double maxFade = jmax(0.0, ab->getPosition().getLength().inSeconds() - ab->getFadeOut().inSeconds());
             ab->setFadeIn(td(jmin(maxFade, clipFadeInSlider.getValue())));
             if (onRefreshNeeded) onRefreshNeeded();
@@ -339,8 +337,8 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
     clipFadeOutSlider.setTextBoxStyle(Slider::TextBoxRight, false, 48, 20);
     clipFadeOutSlider.onDragStart = [this] { beginTransaction("Clip fade out"); };
     clipFadeOutSlider.onValueChange = [this] {
-        if (syncing || currentSelection.clips.isEmpty()) return;
-        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+        if (syncing) return;
+        if (auto* ab = activeAudioClip()) {
             const double maxFade = jmax(0.0, ab->getPosition().getLength().inSeconds() - ab->getFadeIn().inSeconds());
             ab->setFadeOut(td(jmin(maxFade, clipFadeOutSlider.getValue())));
             if (onRefreshNeeded) onRefreshNeeded();
@@ -348,8 +346,8 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
     };
 
     stretchModeBox.onChange = [this] {
-        if (syncing || currentSelection.clips.isEmpty()) return;
-        if (auto* ab = dynamic_cast<te::AudioClipBase*>(currentSelection.clips[0])) {
+        if (syncing) return;
+        if (auto* ab = activeAudioClip()) {
             auto modes = te::TimeStretcher::getPossibleModes(s.engine, true);
             const int idx = stretchModeBox.getSelectedItemIndex();
             if (isPositiveAndBelow(idx, modes.size())) {
@@ -364,12 +362,13 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
     objMuteBtn.onClick = [this] {
         if (syncing) return;
         const bool wantMute = objMuteBtn.getToggleState();
-        if ((activeKind == InspectedKind::AudioClip || activeKind == InspectedKind::MidiClip)
-            && !currentSelection.clips.isEmpty() && currentSelection.clips[0]) {
-            beginTransaction("Mute clip");
-            currentSelection.clips[0]->state.setProperty("minidawOwnMute", wantMute, s.playlist ? s.playlist->undo() : nullptr);
-            if (s.playlist) s.playlist->applyLaneMutes();
-            if (onRefreshNeeded) onRefreshNeeded();
+        if (activeKind == InspectedKind::AudioClip || activeKind == InspectedKind::MidiClip) {
+            if (auto* c = activeClip()) {
+                beginTransaction("Mute clip");
+                c->state.setProperty("minidawOwnMute", wantMute, s.playlist ? s.playlist->undo() : nullptr);
+                if (s.playlist) s.playlist->applyLaneMutes();
+                if (onRefreshNeeded) onRefreshNeeded();
+            }
         } else if (activeKind == InspectedKind::AutomationClip && !currentSelection.autos.isEmpty()) {
             beginTransaction("Mute automation clip");
             currentSelection.autos[0].setProperty("muted", wantMute, s.playlist ? s.playlist->undo() : nullptr);
@@ -604,6 +603,22 @@ void InspectorPanel::clearPlugins() {
     removeButtons.clear();
 }
 
+void InspectorPanel::clearSelection() {
+    currentSelection.clips.clear();
+    currentSelection.autos.clear();
+}
+
+te::Clip* InspectorPanel::activeClip() const {
+    if (!s.edit || currentSelection.clips.isEmpty()) return nullptr;
+    auto* c = currentSelection.clips[0].get();
+    if (!c || c->getTrack() == nullptr || &c->edit != s.edit.get()) return nullptr;
+    return c;
+}
+
+te::AudioClipBase* InspectorPanel::activeAudioClip() const {
+    return dynamic_cast<te::AudioClipBase*>(activeClip());
+}
+
 void InspectorPanel::hideAllContextControls() {
     for (auto* c : std::initializer_list<Component*>{
             &objSummary, &objNameEditor, &waveformPreview,
@@ -710,7 +725,7 @@ void InspectorPanel::sync(const InspectorSelection& sel) {
     hideAllContextControls();
 
     if (activeKind == InspectedKind::AudioClip && !sel.clips.isEmpty() && sel.clips[0]) {
-        auto* clip = sel.clips[0];
+        auto* clip = sel.clips[0].get();
         auto* ab = dynamic_cast<te::AudioClipBase*>(clip);
         objNameEditor.setText(clip->getName(), false);
         objNameEditor.setVisible(true);
@@ -744,7 +759,7 @@ void InspectorPanel::sync(const InspectorSelection& sel) {
             objPrimaryBtn.setVisible(true); objSecondaryBtn.setVisible(true); objLoopBtn.setVisible(true);
         }
     } else if (activeKind == InspectedKind::MidiClip && !sel.clips.isEmpty() && sel.clips[0]) {
-        auto* mc = dynamic_cast<te::MidiClip*>(sel.clips[0]);
+        auto* mc = dynamic_cast<te::MidiClip*>(sel.clips[0].get());
         objNameEditor.setText(mc->getName(), false);
         objNameEditor.setVisible(true);
         const auto pos = mc->getPosition();
@@ -847,7 +862,8 @@ void InspectorPanel::sync(const InspectorSelection& sel) {
 
         clearPlugins();
         for (te::Plugin::Ptr p : t->pluginList.getPlugins()) {
-            if (p.get() == t->getVolumePlugin() || p.get() == t->getLevelMeterPlugin()) continue;
+            if (p.get() == t->getVolumePlugin() || p.get() == t->getLevelMeterPlugin()
+                || p->getPluginType() == "minidawSpectrumTap") continue;
             auto* b = pluginButtons.add(new TextButton(p->getName()));
             body.addAndMakeVisible(b);
             b->setTooltip("Click: editor. Shift-click: reorder insert.");

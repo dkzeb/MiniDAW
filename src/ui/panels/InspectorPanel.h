@@ -21,7 +21,7 @@ enum class InspectedKind {
 };
 
 struct InspectorSelection {
-    juce::Array<te::Clip*> clips;
+    juce::ReferenceCountedArray<te::Clip> clips;
     juce::Array<juce::ValueTree> autos;
     int selectedLane = 0;
 };
@@ -64,6 +64,7 @@ public:
 
     void sync(const InspectorSelection& sel);
     void clearPlugins();
+    void clearSelection();
     void syncQuickEffects();
     void updateDockButtons(bool floating);
 
@@ -163,6 +164,8 @@ private:
     void hideAllContextControls();
     double effectiveSourceDuration(te::AudioClipBase& clip) const;
     void refreshAudioClipControls(te::AudioClipBase& clip);
+    te::Clip* activeClip() const;
+    te::AudioClipBase* activeAudioClip() const;
 
     te::Plugin* quickEffect(const juce::String& type);
     void toggleQuickEffect(const juce::String& type);

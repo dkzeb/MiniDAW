@@ -191,8 +191,8 @@ ChannelStrip* Mixer::createStripFor(te::AudioTrack* t, int trackIndex) {
         const int srcCount = s.assignedSourceCount(*t);
         auto* dest = t->getOutput().getDestinationTrack();
         if (dest) badge = "-> " + dest->getName();
-        else if (isSend) badge = "Aux Return";
-        else badge = srcCount > 0 ? String(srcCount) + " routed" : "Empty";
+        else if (isSend) badge = "Send -> M";
+        else badge = srcCount > 0 ? String(srcCount) + " src -> M" : "Empty -> M";
     } else {
         auto* dest = t->getOutput().getDestinationTrack();
         badge = dest ? "-> " + dest->getName() : "-> Master";
@@ -200,7 +200,9 @@ ChannelStrip* Mixer::createStripFor(te::AudioTrack* t, int trackIndex) {
 
     int fxCount = 0;
     for (auto* p : t->pluginList.getPlugins())
-        if (p != t->getVolumePlugin() && p != t->getLevelMeterPlugin() && !dynamic_cast<te::AuxReturnPlugin*>(p))
+        if (p != t->getVolumePlugin() && p != t->getLevelMeterPlugin()
+            && !dynamic_cast<te::AuxReturnPlugin*>(p)
+            && p->getPluginType() != "minidawSpectrumTap")
             ++fxCount;
 
     return new ChannelStrip(
@@ -212,10 +214,11 @@ ChannelStrip* Mixer::createStripFor(te::AudioTrack* t, int trackIndex) {
             if (selected) selected();
             rebuild();
         },
-        [this, t, trackIndex](Component* anchor) {
+        [this, trackPtr = te::AudioTrack::Ptr(t), trackIndex](Component* anchor) {
+            const auto screenArea = anchor ? anchor->getScreenBounds() : Rectangle<int>();
             s.selectedTrack = trackIndex;
             if (selected) selected();
-            showStripMenu(*t, trackIndex, anchor);
+            if (trackPtr) showStripMenu(*trackPtr, trackIndex, screenArea);
         });
 }
 
@@ -278,7 +281,7 @@ void Mixer::rebuild() {
     repaint();
 }
 
-void Mixer::showStripMenu(te::AudioTrack& track, int trackIndex, Component* anchor) {
+void Mixer::showStripMenu(te::AudioTrack& track, int trackIndex, Rectangle<int> anchorScreenArea) {
     PopupMenu m;
     m.addSectionHeader(track.getName());
     m.addItem(1, "Rename channel...");
@@ -337,7 +340,7 @@ void Mixer::showStripMenu(te::AudioTrack& track, int trackIndex, Component* anch
 
     auto state = s.edit->state;
     auto options = PopupMenu::Options();
-    if (anchor) options = options.withTargetComponent(anchor);
+    if (!anchorScreenArea.isEmpty()) options = options.withTargetScreenArea(anchorScreenArea);
     m.showMenuAsync(options, [safe = SafePointer<Mixer>(this), state, trackPtr = te::AudioTrack::Ptr(&track), trackIndex, sends, targets](int id) {
         if (!safe || !id || !safe->s.edit || safe->s.edit->state != state || !trackPtr) return;
         auto* um = &safe->s.edit->getUndoManager();

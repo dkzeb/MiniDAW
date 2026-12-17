@@ -78,7 +78,7 @@ private:
     int rightZoneWidth = 0;
 
     ChannelStrip* createStripFor(te::AudioTrack* t, int trackIndex);
-    void showStripMenu(te::AudioTrack& track, int trackIndex, juce::Component* anchor);
+    void showStripMenu(te::AudioTrack& track, int trackIndex, juce::Rectangle<int> anchorScreenArea);
     void renameTrackDialog(te::AudioTrack& track);
     void customGroupDialog(te::AudioTrack& track);
 };

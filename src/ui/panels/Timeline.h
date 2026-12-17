@@ -111,11 +111,14 @@ public:
         if (changed) changed();
         repaint();
     }
-    juce::Array<te::Clip*> effectiveSelectedClips() const {
-        juce::Array<te::Clip*> out;
+    juce::ReferenceCountedArray<te::Clip> effectiveSelectedClips() const {
+        juce::ReferenceCountedArray<te::Clip> out;
+        if (!s.edit) return out;
         for (auto* c : selectedClips)
-            if (c) out.addIfNotAlreadyThere(c);
-        if (out.isEmpty() && s.selectedClip != nullptr)
+            if (c && c->getTrack() != nullptr && &c->edit == s.edit.get() && !out.contains(c))
+                out.add(c);
+        if (out.isEmpty() && s.selectedClip != nullptr
+            && s.selectedClip->getTrack() != nullptr && &s.selectedClip->edit == s.edit.get())
             out.add(s.selectedClip.get());
         return out;
     }
@@ -388,11 +391,35 @@ private:
         return best;
     }
 
-    int laneAtY(int y) const {return (int)std::floor((y-ruler+scrollY)/rowHeight);}
-    int laneY(int lane) const {return ruler+lane*rowHeight-juce::roundToInt(scrollY);}
+    int visibleLaneCount() const {
+        if (!s.playlist) return 0;
+        int count = 0;
+        for (int i = 0; i < s.playlist->numLanes(); ++i)
+            if (!s.playlist->isLaneHidden(i)) ++count;
+        return count;
+    }
+    int laneAtY(int y) const {
+        if (!s.playlist) return -1;
+        const int visRow = (int)std::floor((y - ruler + scrollY) / rowHeight);
+        if (visRow < 0) return -1;
+        int cur = 0;
+        for (int i = 0; i < s.playlist->numLanes(); ++i) {
+            if (s.playlist->isLaneHidden(i)) continue;
+            if (cur == visRow) return i;
+            ++cur;
+        }
+        return s.playlist->numLanes();
+    }
+    int laneY(int lane) const {
+        if (!s.playlist) return ruler;
+        int visRow = 0;
+        for (int i = 0; i < lane && i < s.playlist->numLanes(); ++i)
+            if (!s.playlist->isLaneHidden(i)) ++visRow;
+        return ruler + visRow * rowHeight - juce::roundToInt(scrollY);
+    }
     double maxScrollY() const {
-        double total=s.playlist?(double)s.playlist->numLanes()*rowHeight:0.0;
-        return juce::jmax(0.0,total-(getHeight()-ruler-sb));
+        double total = (double)visibleLaneCount() * rowHeight;
+        return juce::jmax(0.0, total - (getHeight() - ruler - sb));
     }
     void syncScrollbars() {
         if(syncingScroll || !s.playlist) return;
@@ -405,7 +432,7 @@ private:
         totalSec=juce::jmax(totalSec,offset+viewSec);
         hScroll.setRange(totalSec,offset,viewSec,gw/400.0);
 
-        double totalLanes=juce::jmax(1.0,(double)s.playlist->numLanes());
+        double totalLanes=juce::jmax(1.0,(double)visibleLaneCount());
         double viewLanes=gh/(double)rowHeight;
         double startLane=scrollY/(double)rowHeight;
         vScroll.setRange(juce::jmax(totalLanes,startLane+viewLanes),startLane,viewLanes,gh/180.0);
@@ -460,7 +487,7 @@ public:
     double pixelsPerSecond=65,offset=0,scrollY=0;
     bool snap=true, stretch=false;
     int gridDivisions=4;
-    juce::Array<te::Clip*> selectedClips;
+    juce::ReferenceCountedArray<te::Clip> selectedClips;
     juce::Array<juce::ValueTree> selectedAutos;
     std::function<void()> changed,editMidi,editWave,editAutomation,clipMenu;
     std::function<void(int)> trackCommand;
@@ -581,23 +608,39 @@ public:
                 }
             }
         }
-        g.restoreState();g.setColour(Palette::ink.withAlpha(.4f));g.drawText("LANES / BAR / SECONDS",10,0,175,ruler,juce::Justification::centredLeft);
+        g.restoreState();g.setColour(Palette::ink.withAlpha(.4f));g.drawText("PLAYLIST / BARS / SEC",10,0,175,ruler,juce::Justification::centredLeft);
         auto clips=s.playlist->mediaClips();
         for(int i=0;i<s.playlist->numLanes();++i) {
+            if (s.playlist->isLaneHidden(i)) continue;
             int y=laneY(i);if(y+rowHeight<=ruler || y>=gh) continue;
             auto lane=s.playlist->lane(i);bool muted=s.playlist->laneMuted(i);
+            const bool sub = s.playlist->isSubLane(i);
+            const bool hasSub = s.playlist->hasSubLanes(i);
+            const bool collapsed = s.playlist->isCollapsed(i);
+            const int parentIdx = sub ? s.playlist->parentLaneOf(i) : i;
             g.saveState();g.reduceClipRegion(0,ruler,gw,gh-ruler);
-            const auto colour=Palette::channelColour(juce::jlimit(0,5,(int)lane.getProperty("colourIndex",i%6)));
-            auto laneCard=juce::Rectangle<int>(4,y+2,header-9,rowHeight-4);
+            const auto colour=Palette::channelColour(juce::jlimit(0,5,(int)lane.getProperty("colourIndex",parentIdx%6)));
+            const int cardX = sub ? 14 : 4;
+            auto laneCard=juce::Rectangle<int>(cardX,y+2,header-cardX-5,rowHeight-4);
+            if (sub) {
+                g.setColour(colour.withAlpha(.55f));
+                g.drawVerticalLine(8, (float)y, (float)(y + rowHeight / 2));
+                g.drawHorizontalLine(y + rowHeight / 2, 8.0f, 14.0f);
+            }
             g.setColour(i==s.selectedLane?Palette::raised.brighter(.11f):Palette::panel);
             g.fillRoundedRectangle(laneCard.toFloat(),4.0f);
-            g.setColour(colour);g.fillRoundedRectangle(4.0f,(float)y+2.0f,4.0f,rowHeight-4.0f,1.5f);
+            g.setColour(colour);g.fillRoundedRectangle((float)cardX,(float)y+2.0f,4.0f,rowHeight-4.0f,1.5f);
             g.setColour(Palette::ink.withAlpha(.58f));g.setFont(10.0f);
-            if(auto icon=lane["icon"].toString();icon.isNotEmpty())
-                drawVectorIcon(g,juce::Rectangle<float>(11.0f,(float)y,22.0f,(float)rowHeight),icon,colour);
-            else g.drawText(juce::String(i+1),11,y,22,rowHeight,juce::Justification::centred);
-            g.setColour(Palette::ink);g.setFont(12.0f);
-            g.drawText(lane["name"].toString(),35,y,74,rowHeight,juce::Justification::centredLeft,true);
+            if (hasSub) {
+                g.setColour(colour);
+                g.setFont(11.0f);
+                g.drawText(collapsed ? ">" : "v", cardX + 5, y, 16, rowHeight, juce::Justification::centred);
+            } else if(auto icon=lane["icon"].toString();icon.isNotEmpty())
+                drawVectorIcon(g,juce::Rectangle<float>((float)(cardX+6),(float)y,20.0f,(float)rowHeight),icon,colour);
+            else g.drawText(juce::String(i+1),cardX+5,y,20,rowHeight,juce::Justification::centred);
+            g.setColour(muted ? Palette::ink.withAlpha(.45f) : Palette::ink);g.setFont(sub ? 11.0f : 12.0f);
+            const int nameX = cardX + 26;
+            g.drawText(lane["name"].toString(),nameX,y,juce::jmax(30, 110 - nameX),rowHeight,juce::Justification::centredLeft,true);
             const int controlY=y+(rowHeight-20)/2;
             for(int j=0;j<2;++j) {
                 juce::Rectangle<int> r(112+j*20,controlY,18,20);
@@ -783,6 +826,13 @@ public:
         s.selectedLane=index;
         if(e.x<header) {
             if(e.mods.isPopupMenu() && trackCommand) {trackCommand(0);return;}
+            if (s.playlist->hasSubLanes(index) && e.x >= 8 && e.x < 28) {
+                s.playlist->setCollapsed(index, !s.playlist->isCollapsed(index), s.playlist->undo());
+                syncScrollbars();
+                if (changed) changed();
+                repaint();
+                return;
+            }
             if(trackCommand) {
                 const int controlY=(rowHeight-20)/2;
                 const int y=e.y-laneY(index);
@@ -940,7 +990,7 @@ public:
             if(!e.mods.isShiftDown()) {selectedClips.clear();selectedAutos.clear();s.selectedClip=nullptr;s.selectedAutomation={};}
             for(auto* c:s.playlist->mediaClips()) {
                 int lane=s.playlist->laneOf(*c);
-                if(clipBounds(*c,lane).intersects(selectBox)) {selectedClips.addIfNotAlreadyThere(c);if(!s.selectedClip) s.selectedClip=c;}
+                if(clipBounds(*c,lane).intersects(selectBox)) {if(!selectedClips.contains(c)) selectedClips.add(c);if(!s.selectedClip) s.selectedClip=c;}
             }
             for(auto a:s.playlist->automationClips()) {
                 int lane=s.playlist->laneIndex(a["lane"].toString());
@@ -1045,7 +1095,7 @@ public:
     void mouseUp(const juce::MouseEvent&) override {
         if(shiftToggleOnClick) {
             if(shiftClickClip) {
-                selectedClips.removeFirstMatchingValue(shiftClickClip);
+                selectedClips.removeObject(shiftClickClip);
                 if(s.selectedClip.get()==shiftClickClip) s.selectedClip=selectedClips.isEmpty()?nullptr:selectedClips.getFirst();
             }
             if(shiftClickAuto.isValid()) {
@@ -1054,7 +1104,9 @@ public:
             }
         }
         shiftDuplicateArmed=false;shiftToggleOnClick=false;shiftClickClip=nullptr;shiftClickAuto={};
-        dragMode=0;selectBox={};dragClips.clear();dragAutos.clear();brushClip=nullptr;brushAuto={};setMouseCursor(juce::MouseCursor::NormalCursor);if(changed) changed();repaint();
+        dragMode=0;selectBox={};dragClips.clear();dragAutos.clear();brushClip=nullptr;brushAuto={};setMouseCursor(juce::MouseCursor::NormalCursor);
+        if (s.playlist) s.playlist->ensureFreeLanesAtEnd(8);
+        if(changed) changed();repaint();
     }
     void mouseMove(const juce::MouseEvent& e) override {
         te::EditItemID prevHover=hoveredClipID;
@@ -1120,7 +1172,11 @@ public:
         } else if(e.mods.isShiftDown() || std::abs(w.deltaX)>.01f) {
             offset=juce::jmax(0.0,offset-(w.deltaX+w.deltaY)*20/pixelsPerSecond*65.0);
         } else {
-            scrollY=juce::jlimit(0.0,maxScrollY(),scrollY-w.deltaY*rowHeight*1.5);
+            const double nextScroll = scrollY - w.deltaY * rowHeight * 1.5;
+            if (s.playlist && w.deltaY < 0.0f && nextScroll >= maxScrollY() - rowHeight * 2.0 && s.playlist->numLanes() < 256)
+                for (int k = 0; k < 4 && s.playlist->numLanes() < 256; ++k)
+                    s.playlist->addLane({}, nullptr);
+            scrollY = juce::jlimit(0.0, maxScrollY(), nextScroll);
         }
         syncScrollbars();repaint();
     }
@@ -1128,7 +1184,9 @@ public:
     void filesDropped(const juce::StringArray& files,int x,int y) override {
         s.selectedLane=juce::jlimit(0,s.playlist->numLanes()-1,juce::jmax(0,laneAtY(y)));
         s.edit->getTransport().setPosition(tp(snapped(xToTime(x))));
-        for(auto& f:files) s.importFile(juce::File(f));if(changed) changed();repaint();
+        for(auto& f:files) s.importFile(juce::File(f));
+        if (s.playlist) s.playlist->ensureFreeLanesAtEnd(8);
+        if(changed) changed();repaint();
     }
     bool isInterestedInDragSource(const SourceDetails& d) override {
         auto desc=d.description.toString();
@@ -1156,6 +1214,7 @@ public:
             auto payload=desc.fromFirstOccurrenceOf("PLUGIN:",false,false);
             if(pluginDropped) pluginDropped(payload.upToFirstOccurrenceOf("|",false,false),payload.fromFirstOccurrenceOf("|",false,false),lane,at);
         }
+        if (s.playlist) s.playlist->ensureFreeLanesAtEnd(8);
         if(changed) changed();repaint();
     }
 private:

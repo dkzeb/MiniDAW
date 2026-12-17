@@ -25,7 +25,19 @@ public:
     juce::String laneID(int index) const;
     int laneIndex(const juce::String& id) const;
     int addLane(juce::String name = {}, juce::UndoManager* manager = nullptr);
+    int insertLaneAt(int index, juce::String name = {}, juce::UndoManager* manager = nullptr);
+    bool moveLane(int fromIndex, int toIndex, juce::UndoManager* manager = nullptr);
     void renameLane(int index, const juce::String& name);
+    void ensureFreeLanesAtEnd(int minFree = 8);
+
+    // FL-style sub-tracks (group with track above) & collapsible parent tracks
+    bool isSubLane(int index) const;
+    void setSubLane(int index, bool sub, juce::UndoManager* manager = nullptr);
+    bool isCollapsed(int index) const;
+    void setCollapsed(int index, bool collapsed, juce::UndoManager* manager = nullptr);
+    bool hasSubLanes(int index) const;
+    int parentLaneOf(int index) const;
+    bool isLaneHidden(int index) const;
 
     int sourceLane(te::AudioTrack& track, juce::UndoManager* manager);
     void ensureMediaLanes(juce::UndoManager* manager);

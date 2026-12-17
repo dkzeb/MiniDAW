@@ -4,6 +4,7 @@
 #include "core/WindowGeometry.h"
 #include "engine/Session.h"
 #include "platform/Updater.h"
+#include "ui/editors/EqualiserEditor.h"
 #include "ui/editors/PianoRoll.h"
 #include "ui/panels/InspectorPanel.h"
 #include "ui/panels/Timeline.h"
@@ -677,6 +678,7 @@ bool SelfTestRunner::runAll(Session& s, const File& dir) {
             }
             s.setBpm(prevBpm);
 
+            tl.reset();
             const auto untitledFile = dir.getChildFile("Untitled.tracktionedit");
             ok &= check(s.open(untitledFile) && s.isUntitled(), "untitled session is detected");
             ok &= check(!s.save(), "untitled project refuses direct overwrite via save()");
@@ -705,6 +707,31 @@ bool SelfTestRunner::runAll(Session& s, const File& dir) {
                                     && Session::mixerGroup(*mixChs[0]) == "Drums",
                                 "mixer channel dock side and group metadata persist");
                 }
+            }
+
+            // FL-style playlist: 24+ auto-expanding rows, sub-tracks, collapse & parent mute
+            {
+                ok &= check(s.playlist->numLanes() >= 24, "FL-style playlist initializes with at least 24 open rows");
+                s.playlist->setSubLane(2, true);
+                ok &= check(s.playlist->isSubLane(2) && s.playlist->parentLaneOf(2) == 1 && s.playlist->hasSubLanes(1),
+                            "playlist sub-track groups cleanly under parent track above");
+                s.playlist->setCollapsed(1, true);
+                ok &= check(s.playlist->isLaneHidden(2), "collapsing parent track hides its sub-track");
+                s.playlist->setCollapsed(1, false);
+                s.playlist->lane(1).setProperty("muted", true, nullptr);
+                ok &= check(s.playlist->laneMuted(2), "muting parent track mutes its sub-track");
+                s.playlist->lane(1).setProperty("muted", false, nullptr);
+            }
+
+            // 4-band EQ analytical biquad frequency response check
+            {
+                const double peakAtCenter = EqualiserEditor::bandMagnitudeDb(1, 48000.0, 1000.0f, 1.0f, 6.0f, 1000.0);
+                const double peakFarAway  = EqualiserEditor::bandMagnitudeDb(1, 48000.0, 1000.0f, 1.0f, 6.0f, 40.0);
+                const double shelfAtBass  = EqualiserEditor::bandMagnitudeDb(0, 48000.0, 200.0f, 0.7f, 6.0f, 30.0);
+                const double shelfAtHigh  = EqualiserEditor::bandMagnitudeDb(0, 48000.0, 200.0f, 0.7f, 6.0f, 12000.0);
+                ok &= check(std::abs(peakAtCenter - 6.0) < 0.25 && std::abs(peakFarAway) < 0.25
+                                && std::abs(shelfAtBass - 6.0) < 0.5 && std::abs(shelfAtHigh) < 0.25,
+                            "4-band EQ analytical biquad frequency response matches peak and shelf targets");
             }
 
             // PanelWindow always-on-top pin toggle (requires a display server on Linux)
