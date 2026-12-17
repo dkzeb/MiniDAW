@@ -15,11 +15,11 @@ namespace minidaw {
 namespace te = tracktion;
 
 class BrowserPanel;
+class InspectorPanel;
 class Mixer;
 class PianoEditor;
 class Session;
 class SourceRack;
-class TrackInspectorPanel;
 
 class WindowManager {
 public:
@@ -40,7 +40,7 @@ public:
     void openPlugin(te::Plugin::Ptr plugin, std::function<void(te::Plugin::Ptr)> onLoadSampler);
 
     void floatBrowser(bool floating, BrowserPanel& browser, juce::Component& browserHost, juce::Component& arrangement, std::function<void()> onClosing);
-    void floatInspector(bool floating, TrackInspectorPanel& inspector, juce::Component& arrangement);
+    void floatInspector(bool floating, InspectorPanel& inspector, juce::Component& arrangement, std::function<void()> onClosing = {});
 
     void closeEditors();
     void closeSessionWindows();

@@ -61,6 +61,8 @@ enum CommandId : int {
     cmdFloatBrowser = 1203,
     cmdFloatInspector = 1204,
     cmdDockInspector = 1205,
+    cmdToggleInspector = 1206,
+    cmdSwitchInspectorSide = 1207,
 
     // Clip effects / tools / help / export
     cmdNormaliseClip = 1301,

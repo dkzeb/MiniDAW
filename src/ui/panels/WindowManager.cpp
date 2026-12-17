@@ -6,9 +6,9 @@
 #include "ui/editors/PianoEditor.h"
 #include "ui/editors/WaveEditor.h"
 #include "ui/panels/BrowserPanel.h"
+#include "ui/panels/InspectorPanel.h"
 #include "ui/panels/Mixer.h"
 #include "ui/panels/SourceRack.h"
-#include "ui/panels/TrackInspectorPanel.h"
 
 namespace minidaw {
 
@@ -151,10 +151,12 @@ void WindowManager::floatBrowser(bool floating, BrowserPanel& browser, Component
     constrainWindowToWorkspace(browserWindow.get());
 }
 
-void WindowManager::floatInspector(bool floating, TrackInspectorPanel& inspector, Component& arrangement) {
+void WindowManager::floatInspector(bool floating, InspectorPanel& inspector, Component& arrangement, std::function<void()> onClosing) {
     if (floating) {
-        if (!inspectorWindow)
-            inspectorWindow = std::make_unique<PanelWindow>("MiniDAW / Track Inspector", inspector, 610, 220, 530, 190);
+        if (!inspectorWindow) {
+            inspectorWindow = std::make_unique<PanelWindow>("MiniDAW / Inspector", inspector, 290, 640, 240, 320);
+            inspectorWindow->closing = std::move(onClosing);
+        }
         constrainWindowToWorkspace(inspectorWindow.get());
         inspectorWindow->setVisible(true);
         inspectorWindow->toFront(true);
@@ -162,6 +164,7 @@ void WindowManager::floatInspector(bool floating, TrackInspectorPanel& inspector
         inspectorWindow.reset();
         arrangement.addAndMakeVisible(inspector);
     }
+    inspector.updateDockButtons(inspectorWindow != nullptr);
 }
 
 void WindowManager::closeEditors() {
