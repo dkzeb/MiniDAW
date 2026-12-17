@@ -163,6 +163,7 @@ private:
     void saveLocalPreset(te::Plugin& plugin);
     void checkForUpdates(bool interactive);
     void offerRecovery();
+    void saveProject(bool forceSaveAs = false);
     void chooseProject(bool existing);
     void importDialog();
     void audioSettings();

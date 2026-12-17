@@ -30,6 +30,15 @@ public:
     te::AudioTrack* track() const;
     bool open(const juce::File& f);
     bool save();
+    bool saveAs(const juce::File& targetFile);
+    bool isUntitled() const;
+    void setBpm(double newBpm);
+    void setClipStretchMode(te::AudioClipBase& clip, te::TimeStretcher::Mode mode, bool enableAutoTempo = true);
+    void fitClipToBars(te::AudioClipBase& clip, double targetBars, bool useLoopRegion = true);
+    void scaleClipStretch(te::AudioClipBase& clip, double lengthMultiplier);
+    void resetClipStretch(te::AudioClipBase& clip);
+    int setAllClipsStretchMode(bool enable, te::TimeStretcher::Mode mode = te::TimeStretcher::defaultMode);
+    int resetAllClipsStretch();
 
     bool monoAudioInputs() const;
     void setMonoAudioInputs(bool mono);

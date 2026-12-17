@@ -602,6 +602,78 @@ bool SelfTestRunner::runAll(Session& s, const File& dir) {
                             "inspector classifies audio clip, MIDI clip, automation clip and multi-selection");
             }
         }
+
+        // Tempo update, Stretch-mode beat-lock, and Untitled overwrite protection tests
+        {
+            const double prevBpm = s.edit->tempoSequence.getTempo(0)->getBpm();
+            s.setBpm(140.0);
+            const double fourBeatsSec = s.edit->tempoSequence.toTime(bp(4)).inSeconds();
+            ok &= check(std::abs(s.edit->tempoSequence.getTempo(0)->getBpm() - 140.0) < 1e-6
+                            && std::abs(fourBeatsSec - (240.0 / 140.0)) < 1e-4,
+                        "session setBpm updates tempoSequence and beat-to-time mapping immediately");
+
+            // Stretch mode locks audio clip start & end beats across tempo changes
+            te::AudioClipBase* stretchAudio = nullptr;
+            for (auto* c : s.playlist->mediaClips())
+                if (auto* ab = dynamic_cast<te::AudioClipBase*>(c)) { stretchAudio = ab; break; }
+            if (stretchAudio) {
+                s.setBpm(120.0);
+                const int stretchedCount = s.setAllClipsStretchMode(true);
+                ok &= check(stretchedCount > 0 && stretchAudio->getAutoTempo()
+                                && stretchAudio->getTimeStretchMode() != te::TimeStretcher::disabled
+                                && stretchAudio->getSyncType() == te::Clip::syncBarsBeats,
+                            "setAllClipsStretchMode(true) enables autoTempo and beat sync on all audio clips");
+                const double startBeat120 = s.edit->tempoSequence.toBeats(stretchAudio->getPosition().getStart()).inBeats();
+                const double endBeat120 = s.edit->tempoSequence.toBeats(stretchAudio->getPosition().getEnd()).inBeats();
+                s.setBpm(150.0);
+                const double startBeat150 = s.edit->tempoSequence.toBeats(stretchAudio->getPosition().getStart()).inBeats();
+                const double endBeat150 = s.edit->tempoSequence.toBeats(stretchAudio->getPosition().getEnd()).inBeats();
+                s.setBpm(90.0);
+                const double startBeat90 = s.edit->tempoSequence.toBeats(stretchAudio->getPosition().getStart()).inBeats();
+                const double endBeat90 = s.edit->tempoSequence.toBeats(stretchAudio->getPosition().getEnd()).inBeats();
+                ok &= check(std::abs(startBeat120 - startBeat150) < 1e-3
+                                && std::abs(endBeat120 - endBeat150) < 1e-3
+                                && std::abs(startBeat120 - startBeat90) < 1e-3
+                                && std::abs(endBeat120 - endBeat90) < 1e-3,
+                            "stretched audio clip keeps start and end beat positions locked across tempo changes");
+                s.setAllClipsStretchMode(false);
+                ok &= check(!stretchAudio->getAutoTempo()
+                                && stretchAudio->getTimeStretchMode() == te::TimeStretcher::disabled,
+                            "setAllClipsStretchMode(false) disables autoTempo and stretch mode on all audio clips");
+
+                // Fit-to-bars (4 bars) and loop-based fit-to-bars (2 bars) + scaleClipStretch
+                s.setBpm(120.0);
+                s.fitClipToBars(*stretchAudio, 4.0, false);
+                const double fourBarLen120 = stretchAudio->getPosition().getLength().inSeconds();
+                s.setBpm(150.0);
+                const double fourBarBeats150 = (s.edit->tempoSequence.toBeats(stretchAudio->getPosition().getEnd())
+                                              - s.edit->tempoSequence.toBeats(stretchAudio->getPosition().getStart())).inBeats();
+                ok &= check(std::abs(fourBarLen120 - 8.0) < 0.02 && std::abs(fourBarBeats150 - 16.0) < 0.05,
+                            "fitClipToBars(4) stretches clip to 4 bars and keeps it locked across tempo changes");
+
+                s.setBpm(120.0);
+                stretchAudio->setLoopRange({ tp(0.0), tp(2.0) });
+                s.fitClipToBars(*stretchAudio, 2.0, true);
+                const double loopBeats = stretchAudio->getLoopLengthBeats().inBeats();
+                ok &= check(stretchAudio->isLooping() && std::abs(loopBeats - 8.0) < 0.05,
+                            "fitClipToBars(2, useLoopRegion) stretches active loop region to exactly 2 bars");
+
+                const double beforeHalf = stretchAudio->getPosition().getLength().inSeconds();
+                s.scaleClipStretch(*stretchAudio, 0.5);
+                ok &= check(std::abs(stretchAudio->getPosition().getLength().inSeconds() - beforeHalf * 0.5) < 0.02,
+                            "scaleClipStretch(0.5) halves clip length while keeping tempo lock");
+                stretchAudio->disableLooping();
+                s.resetClipStretch(*stretchAudio);
+            }
+            s.setBpm(prevBpm);
+
+            const auto untitledFile = dir.getChildFile("Untitled.tracktionedit");
+            ok &= check(s.open(untitledFile) && s.isUntitled(), "untitled session is detected");
+            ok &= check(!s.save(), "untitled project refuses direct overwrite via save()");
+            const auto savedFile = dir.getChildFile("NamedSong").getChildFile("NamedSong.tracktionedit");
+            ok &= check(s.saveAs(savedFile) && !s.isUntitled() && savedFile.existsAsFile(),
+                        "saveAs persists untitled session to a named project");
+        }
     }
 
     s.edit->getTransport().stop(false, true);

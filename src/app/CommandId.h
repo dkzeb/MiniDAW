@@ -8,6 +8,7 @@ enum CommandId : int {
     cmdNewProject = 1,
     cmdOpenProject,
     cmdSaveProject,
+    cmdSaveProjectAs,
     cmdImportMedia,
     cmdAddAudioTrack,
     cmdAddInstrumentTrack,
@@ -74,10 +75,15 @@ enum CommandId : int {
     cmdExportStems = 1307,
     cmdCheckUpdates = 1308,
     cmdVersionInfo = 1309,
+    cmdAllClipsStretchDefault = 1310,
+    cmdAllClipsStretchDisable = 1311,
+    cmdAllClipsResetStretch = 1312,
 
-    // Time-stretch mode range [1400, 1420)
+    // Time-stretch mode range [1400, 1420) for selection, [1420, 1440) for all clips
     cmdTimeStretchBase = 1400,
-    cmdTimeStretchEnd = 1420
+    cmdTimeStretchEnd = 1420,
+    cmdAllClipsStretchBase = 1420,
+    cmdAllClipsStretchEnd = 1440
 };
 
 } // namespace minidaw
