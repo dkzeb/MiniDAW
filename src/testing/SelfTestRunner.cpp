@@ -378,7 +378,7 @@ bool SelfTestRunner::runAll(Session& s, const File& dir) {
         bool anyNonTrackWaveIn = false, allMono = true;
         for (int i = 0; i < dm.getNumWaveInDevices(); ++i)
             if (auto* w = dm.getWaveInDevice(i))
-                if (!w->isTrackDevice()) { anyNonTrackWaveIn = true; allMono &= !w->isStereoPair(); }
+                if (!w->isTrackDevice()) { anyNonTrackWaveIn = true; allMono &= (w->getChannels().getNumChannels() != 2); }
         ok &= check(anyNonTrackWaveIn && allMono, "audio inputs default to mono");
     }
     if (!audioTrack->getClips().isEmpty()) {

@@ -8,6 +8,7 @@
 #include "ui/panels/SourceRack.h"
 #include "ui/theme/Theme.h"
 
+#include <cctype>
 #include <cmath>
 
 namespace minidaw {
@@ -646,7 +647,7 @@ void Workstation::refresh() {
     timeSigBtn.setButtonText(s.edit->tempoSequence.getTimeSigAt(t.getPosition()).getStringTimeSig());
     keySigBtn.setButtonText(Session::scaleName(s.scaleKey()));
     title.setText(s.file.getFileNameWithoutExtension() + (dirty ? "  *" : ""), dontSendNotification);
-    clipTools.setEnabled(s.selectedClip != nullptr || s.selectedAutomation.isValid());
+    clipTools.setEnabled(timeline.totalSelectedCount() > 0);
     pianoButton.setEnabled(dynamic_cast<te::MidiClip*>(s.selectedClip.get()) != nullptr);
     status.setText((renderService.isRendering() ? "Rendering...  " : "") + s.message + (dirty ? "  /  unsaved" : "") + "  |  " + s.file.getFullPathName(), dontSendNotification);
     timeline.repaint();

@@ -5,6 +5,7 @@
 #include "engine/Session.h"
 #include "ui/theme/Theme.h"
 
+#include <cctype>
 #include <cmath>
 
 namespace minidaw {
