@@ -31,7 +31,7 @@ Workstation::Workstation(File initial) {
     for (auto* c : std::initializer_list<Component*>{
             &play, &stop, &record, &rewind, &undoBtn, &redoBtn, &settingsBtn, &linkBtn,
             &timeSigBtn, &keySigBtn, &loop, &click, &economy, &title, &clock, &bpm, &bpmLabel,
-            &arrangementButton, &mixerButton, &pianoButton, &rackButton, &patternButton, &browserBtn, &arrangement })
+            &arrangementButton, &mixerButton, &pianoButton, &rackButton, &patternButton, &browserBtn, &inspectorBtn, &arrangement })
         addAndMakeVisible(c);
 
     for (auto* c : std::initializer_list<Component*>{
@@ -96,6 +96,12 @@ void Workstation::wireTransport() {
     browserBtn.setToggleState(true, dontSendNotification);
     browserBtn.onClick = [this] {
         setBrowserVisible(windowManager.isBrowserFloating() ? !windowManager.isBrowserFloatingVisible() : browserBtn.getToggleState());
+    };
+    inspectorBtn.setTooltip("Show or hide Inspector sidebar");
+    inspectorBtn.setClickingTogglesState(true);
+    inspectorBtn.setToggleState(true, dontSendNotification);
+    inspectorBtn.onClick = [this] {
+        setInspectorVisible(windowManager.isInspectorFloating() ? !windowManager.isInspectorFloatingVisible() : inspectorBtn.getToggleState());
     };
     rackButton.setTooltip("Source & Instrument Rack");
     rackButton.onClick = [this] { showRack(); };
@@ -248,6 +254,12 @@ void Workstation::wireTimeline() {
 }
 
 void Workstation::wireInspector() {
+    inspector.onToggleDock = [this] {
+        if (windowManager.isInspectorFloating()) floatInspector(false);
+        else { inspector.dockLeft = !inspector.dockLeft; inspector.updateDockButtons(false); layoutArrangement(); }
+    };
+    inspector.onToggleFloat = [this] { floatInspector(!windowManager.isInspectorFloating()); };
+    inspector.onHide = [this] { setInspectorVisible(false); };
     inspector.onTransaction = [this](const String& name) { transaction(name); };
     inspector.onSyncNeeded = [this] { syncInspector(); };
     inspector.onRefreshNeeded = [this] { timeline.repaint(); };
@@ -256,6 +268,21 @@ void Workstation::wireInspector() {
     inspector.onSaveLocalPreset = [this](te::Plugin& p) { saveLocalPreset(p); };
     inspector.onShowPluginMenu = [this](Component* anchor) { pluginMenu(anchor); };
     inspector.onShowTrackMenu = [this](Component* anchor) { showTrackMenu(anchor); };
+    inspector.onOpenPiano = [this] { openPiano(); };
+    inspector.onOpenMidiTools = [this] {
+        openPiano();
+        if (auto* editor = windowManager.pianoEditor()) editor->showNoteActions();
+    };
+    inspector.onOpenWave = [this] { openWave(); };
+    inspector.onOpenAutomation = [this] { openAutomation(); };
+    inspector.onRetargetAutomation = [this] { automationMenu(true); };
+    inspector.onRouteSource = [this] { showSourceMenu(); };
+    inspector.onDuplicateSelection = [this] { duplicateClip(); };
+    inspector.onCopySelection = [this] { copyClip(); };
+    inspector.onLoopSelection = [this] { if (auto it = commands.find(cmdLoopSelection); it != commands.end()) it->second.callback(); };
+    inspector.onApplyShortFades = [this] { if (auto it = commands.find(cmdClipFades); it != commands.end()) it->second.callback(); };
+    inspector.onDeleteSelection = [this] { deleteClip(); };
+    inspector.onToggleClipEffect = [this](te::ClipEffect::EffectType effect) { toggleClipEffect(effect); };
 }
 
 void Workstation::addAction(int cmdId, const String& label, std::function<void()> callback, std::function<bool()> enabledFn) {
@@ -420,11 +447,16 @@ void Workstation::paintArrangement(Graphics& g) {
     };
     const int contentTop = arrangementTop;
     const int width = arrangement.getWidth(), height = arrangement.getHeight();
-    int mainX = (browserVisible && !windowManager.isBrowserFloating() && !browser.dockRight) ? 10 + browserWidth + 8 : 10;
-    int mainR = (browserVisible && !windowManager.isBrowserFloating() && browser.dockRight) ? width - browserWidth - 18 : width - 10;
+    const bool browserDocked = browserVisible && !windowManager.isBrowserFloating();
+    const bool inspDocked = inspectorVisible && !windowManager.isInspectorFloating();
+    int mainX = 10;
+    int mainR = width - 10;
+    if (browserDocked && !browser.dockRight) mainX += browserWidth + 8;
+    if (inspDocked && inspector.dockLeft) mainX += inspectorWidth + 8;
+    if (browserDocked && browser.dockRight) mainR -= browserWidth + 8;
+    if (inspDocked && !inspector.dockLeft) mainR -= inspectorWidth + 8;
     int mainW = jmax(320, mainR - mainX);
-    int inspY = height - 28 - (windowManager.isInspectorFloating() ? 0 : inspectorHeight);
-    int arrH = jmax(180, inspY - contentTop - 8);
+    int arrH = jmax(180, height - 28 - contentTop);
     drawCard({ mainX, contentTop, mainW, arrH });
     g.setColour(Colour(0xff202d36));
     g.drawHorizontalLine(contentTop + 36, (float)mainX + 1, (float)(mainX + mainW - 1));
@@ -461,7 +493,8 @@ void Workstation::resized() {
     browserBtn.setBounds(542, 2, 28, 24);
     rackButton.setBounds(574, 2, 28, 24);
     patternButton.setBounds(606, 2, 44, 24);
-    title.setBounds(656, 2, jmax(100, getWidth() - 668), 24);
+    inspectorBtn.setBounds(654, 2, 42, 24);
+    title.setBounds(702, 2, jmax(100, getWidth() - 714), 24);
     title.setJustificationType(Justification::centredRight);
 
     undoBtn.setBounds(18, 43, 26, 28);
@@ -491,17 +524,34 @@ void Workstation::resized() {
 void Workstation::layoutArrangement() {
     const int contentTop = arrangementTop;
     const int width = arrangement.getWidth(), height = arrangement.getHeight();
-    int totalH = height - contentTop - 28;
-    int mainX = (browserVisible && !windowManager.isBrowserFloating() && !browser.dockRight) ? 10 + browserWidth + 8 : 10;
-    int mainR = (browserVisible && !windowManager.isBrowserFloating() && browser.dockRight) ? width - browserWidth - 18 : width - 10;
-    int mainW = jmax(320, mainR - mainX);
-    if (browserVisible && !windowManager.isBrowserFloating()) {
-        int bx = browser.dockRight ? width - browserWidth - 10 : 10;
-        browser.setBounds(bx, contentTop, browserWidth, totalH);
+    const int totalH = jmax(180, height - contentTop - 28);
+    const bool browserDocked = browserVisible && !windowManager.isBrowserFloating();
+    const bool inspDocked = inspectorVisible && !windowManager.isInspectorFloating();
+
+    int leftX = 10;
+    int rightX = width - 10;
+    if (browserDocked && !browser.dockRight) {
+        browser.setBounds(leftX, contentTop, browserWidth, totalH);
+        leftX += browserWidth + 8;
+    }
+    if (inspDocked && inspector.dockLeft) {
+        inspector.setBounds(leftX, contentTop, inspectorWidth, totalH);
+        leftX += inspectorWidth + 8;
+    }
+    if (inspDocked && !inspector.dockLeft) {
+        rightX -= inspectorWidth;
+        inspector.setBounds(rightX, contentTop, inspectorWidth, totalH);
+        rightX -= 8;
+    }
+    if (browserDocked && browser.dockRight) {
+        rightX -= browserWidth;
+        browser.setBounds(rightX, contentTop, browserWidth, totalH);
+        rightX -= 8;
     }
 
-    int inspY = height - 28 - (windowManager.isInspectorFloating() ? 0 : inspectorHeight);
-    int arrH = jmax(180, inspY - contentTop - 8);
+    const int mainX = leftX;
+    const int mainW = jmax(320, rightX - leftX);
+    const int arrH = totalH;
 
     int ty = contentTop + 6;
     tools.setBounds(mainX + 116, ty, 136, 24);
@@ -512,9 +562,6 @@ void Workstation::layoutArrangement() {
     clipTools.setBounds(mainX + 478, ty, 46, 24);
 
     timeline.setBounds(mainX + 4, contentTop + 38, mainW - 8, jmax(100, arrH - 42));
-
-    if (!windowManager.isInspectorFloating())
-        inspector.setBounds(mainX, inspY, mainW, inspectorHeight);
     status.setBounds(10, height - 24, width - 20, 20);
     arrangement.repaint();
 }
@@ -687,6 +734,15 @@ void Workstation::present(PopupMenu menu, Component* anchor) {
                 else { safe->browser.dockRight = !safe->browser.dockRight; safe->browser.refresh(); safe->layoutArrangement(); }
                 return;
             case cmdFloatBrowser: safe->floatBrowser(true); return;
+            case cmdToggleInspector:
+                safe->setInspectorVisible(safe->windowManager.isInspectorFloating()
+                    ? !safe->windowManager.isInspectorFloatingVisible()
+                    : !safe->inspectorVisible);
+                return;
+            case cmdSwitchInspectorSide:
+                if (safe->windowManager.isInspectorFloating()) safe->floatInspector(false);
+                else { safe->inspector.dockLeft = !safe->inspector.dockLeft; safe->inspector.updateDockButtons(false); safe->layoutArrangement(); }
+                return;
             case cmdFloatInspector: safe->floatInspector(true); return;
             case cmdDockInspector: safe->floatInspector(false); return;
             case cmdNormaliseClip: safe->toggleClipEffect(te::ClipEffect::EffectType::normalise); return;
@@ -778,8 +834,11 @@ void Workstation::showCategory(int category, Component* anchor) {
         menu.addItem(cmdToggleBrowser, "Browser", true, windowManager.isBrowserFloating() ? windowManager.isBrowserFloatingVisible() : browserVisible);
         menu.addItem(cmdDockBrowser, windowManager.isBrowserFloating() ? "Dock Browser" : browser.dockRight ? "Dock Browser Left" : "Dock Browser Right");
         menu.addItem(cmdFloatBrowser, "Floating Browser", true, windowManager.isBrowserFloatingVisible());
-        menu.addItem(cmdFloatInspector, "Floating Track Inspector", true, windowManager.isInspectorFloatingVisible());
-        if (windowManager.isInspectorFloating()) menu.addItem(cmdDockInspector, "Dock Track Inspector");
+        menu.addSeparator();
+        menu.addItem(cmdToggleInspector, "Inspector", true, windowManager.isInspectorFloating() ? windowManager.isInspectorFloatingVisible() : inspectorVisible);
+        menu.addItem(cmdSwitchInspectorSide, windowManager.isInspectorFloating() ? "Dock Inspector" : inspector.dockLeft ? "Dock Inspector Right" : "Dock Inspector Left");
+        menu.addItem(cmdFloatInspector, "Floating Inspector", true, windowManager.isInspectorFloatingVisible());
+        if (windowManager.isInspectorFloating()) menu.addItem(cmdDockInspector, "Dock Inspector");
         menu.addSeparator();
         menu.addItem(cmdFocusArrangement, "Focus Playlist    F5");
         menu.addItem(cmdShowMixer, "Mixer window    F9", true, windowManager.isMixerVisible());
@@ -1057,9 +1116,21 @@ void Workstation::floatBrowser(bool floating) {
     setBrowserVisible(true);
 }
 
-void Workstation::floatInspector(bool floating) {
-    windowManager.floatInspector(floating, inspector, arrangement);
+void Workstation::setInspectorVisible(bool visible) {
+    inspectorVisible = visible;
+    inspectorBtn.setToggleState(visible, dontSendNotification);
+    inspector.setVisible(visible);
+    if (auto* iw = windowManager.inspectorPanelWindow()) {
+        iw->setVisible(visible);
+        if (visible) iw->toFront(true);
+    }
     layoutArrangement();
+    repaint();
+}
+
+void Workstation::floatInspector(bool floating) {
+    windowManager.floatInspector(floating, inspector, arrangement, [this] { setInspectorVisible(false); });
+    setInspectorVisible(true);
 }
 
 void Workstation::showMixer() { windowManager.showMixer(mixer); }
@@ -1118,7 +1189,11 @@ void Workstation::detachSessionUI() {
 
 void Workstation::syncInspector() {
     syncing = true;
-    inspector.sync();
+    InspectorSelection sel;
+    sel.clips = timeline.effectiveSelectedClips();
+    sel.autos = timeline.effectiveSelectedAutos();
+    sel.selectedLane = s.selectedLane;
+    inspector.sync(sel);
     bpm.setValue(s.edit->tempoSequence.getTempo(0)->getBpm(), dontSendNotification);
     mixer.rebuild();
     if (auto* rack = windowManager.sourceRack()) rack->refresh();

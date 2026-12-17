@@ -4,9 +4,9 @@
 #include "engine/Session.h"
 #include "platform/Updater.h"
 #include "ui/panels/BrowserPanel.h"
+#include "ui/panels/InspectorPanel.h"
 #include "ui/panels/Mixer.h"
 #include "ui/panels/Timeline.h"
-#include "ui/panels/TrackInspectorPanel.h"
 #include "ui/panels/TransportDisplay.h"
 #include "ui/panels/WindowManager.h"
 #include "ui/theme/Widgets.h"
@@ -72,11 +72,11 @@ private:
     };
 
     static constexpr int arrangementTop = 10;
-    static constexpr int inspectorHeight = 176;
+    static constexpr int inspectorWidth = 264;
     static constexpr int browserWidth = 230;
 
     Arrangement arrangement { *this };
-    TrackInspectorPanel inspector { s };
+    InspectorPanel inspector { s };
     BrowserHost browserHost { browser };
     WindowManager windowManager { *this, s };
     RenderService renderService;
@@ -89,7 +89,7 @@ private:
     RecordButton record;
     juce::TextButton addTrackMenu { "+ Add" }, clipTools { "Clip" }, mixerButton { "Mixer" }, pianoButton { "Piano roll" };
     juce::TextButton arrangementButton { "" }, rackButton { "" }, patternButton { "Step" };
-    juce::TextButton timeSigBtn { "4/4" }, keySigBtn { "C Maj" }, gridBtn { "1/16" }, browserBtn { "Browser" };
+    juce::TextButton timeSigBtn { "4/4" }, keySigBtn { "C Maj" }, gridBtn { "1/16" }, browserBtn { "Browser" }, inspectorBtn { "Insp" };
     juce::TextButton undoBtn { "" }, redoBtn { "" }, settingsBtn { "" }, linkBtn { "" };
 
     te::LevelMeasurer::Client masterClient;
@@ -102,6 +102,7 @@ private:
     bool syncing = false;
     bool dirty = false;
     bool browserVisible = true;
+    bool inspectorVisible = true;
     juce::Time lastAutosave = juce::Time::getCurrentTime();
     juce::File chooserFolder;
     std::unique_ptr<juce::FileChooser> chooser;
@@ -145,6 +146,7 @@ private:
     void renameLane();
 
     void setBrowserVisible(bool visible);
+    void setInspectorVisible(bool visible);
     void floatBrowser(bool floating);
     void floatInspector(bool floating);
     void showMixer();

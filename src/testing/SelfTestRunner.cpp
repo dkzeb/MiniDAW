@@ -5,6 +5,7 @@
 #include "engine/Session.h"
 #include "platform/Updater.h"
 #include "ui/editors/PianoRoll.h"
+#include "ui/panels/InspectorPanel.h"
 #include "ui/panels/Timeline.h"
 
 #include <cmath>
@@ -576,6 +577,30 @@ bool SelfTestRunner::runAll(Session& s, const File& dir) {
             ok &= check(roll.copySelectedNotes() && roll.pasteNotes()
                             && testMidi->getSequence().getNumNotes() == origNotes * 3,
                         "piano roll Ctrl+C / Ctrl+V copies and pastes selected notes");
+        }
+
+        // Generic Inspector object classification tests
+        {
+            te::WaveAudioClip* anyAudio = nullptr;
+            for (auto* c : s.playlist->mediaClips())
+                if (auto* wc = dynamic_cast<te::WaveAudioClip*>(c)) { anyAudio = wc; break; }
+            InspectorSelection emptySel;
+            ok &= check(InspectorPanel::classifySelection(emptySel, true) == InspectedKind::Lane
+                            && InspectorPanel::classifySelection(emptySel, false) == InspectedKind::Track,
+                        "inspector classifies empty selection as lane or track");
+            if (anyAudio && testMidi) {
+                InspectorSelection audioSel; audioSel.clips.add(anyAudio);
+                InspectorSelection midiSel; midiSel.clips.add(testMidi);
+                InspectorSelection multiSel; multiSel.clips.add(anyAudio); multiSel.clips.add(testMidi);
+                InspectorSelection autoSel;
+                if (s.playlist->automationClips().getNumChildren() > 0)
+                    autoSel.autos.add(s.playlist->automationClips().getChild(0));
+                ok &= check(InspectorPanel::classifySelection(audioSel, true) == InspectedKind::AudioClip
+                                && InspectorPanel::classifySelection(midiSel, true) == InspectedKind::MidiClip
+                                && InspectorPanel::classifySelection(multiSel, true) == InspectedKind::MultiSelection
+                                && (autoSel.autos.isEmpty() || InspectorPanel::classifySelection(autoSel, true) == InspectedKind::AutomationClip),
+                            "inspector classifies audio clip, MIDI clip, automation clip and multi-selection");
+            }
         }
     }
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(MiniDAW VERSION 0.5.0 LANGUAGES C CXX)
+project(MiniDAW VERSION 0.5.1 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(TE_ADD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -27,7 +27,7 @@ target_sources(MiniDAW PRIVATE
     src/ui/panels/SourceRack.cpp
     src/ui/panels/TransportDisplay.cpp
     src/ui/panels/BrowserPanel.cpp
-    src/ui/panels/TrackInspectorPanel.cpp
+    src/ui/panels/InspectorPanel.cpp
     src/ui/panels/WindowManager.cpp
     src/app/Workstation.cpp
     src/app/Main.cpp
