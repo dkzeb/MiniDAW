@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(MiniDAW VERSION 0.5.4 LANGUAGES C CXX)
+project(MiniDAW VERSION 0.6.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(TE_ADD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -9,6 +9,7 @@ juce_generate_juce_header(MiniDAW)
 target_sources(MiniDAW PRIVATE
     src/core/MusicTheory.cpp
     src/platform/PowerInhibitor.cpp
+    src/platform/PluginScanner.cpp
     src/platform/Updater.cpp
     src/engine/EngineBehaviours.cpp
     src/engine/PlaylistModel.cpp

@@ -25,7 +25,7 @@ Tryk **F5** (eller **View → Focus Playlist**) for at fokusere playlisten. **F7
 2. Opret et audio- eller instrument-spor. Instrument-spor starter med 4OSC.
 3. Vælg input i sporets mixerpanel; dette armerer sporet. **Options → Refresh inputs** opdaterer inputlisten efter enhedsændringer.
 4. Aktivér **Monitor** hvis du ønsker softwaremonitoring. Audio-monitoring er deaktiveret som udgangspunkt.
-5. Tryk **Record** eller R. Stop bevarer optagelsen som clips. Gem projektet.
+5. Tryk **Record** eller R. Højreklik **Record** (eller brug **Options → Recording**) for **Count-in** (`Off` / `1 Bar` / `2 Bars`) og **Punch In/Out on Loop Region**. Stop bevarer optagelsen som clips. Ved loop-optagelse af audio kan takes vælges eller pakkes ud til sub-tracks via **Takes / Unpack** i Inspectoren. Gem projektet.
 
 MIDI-input skal rutes til et instrument-spor for at være hørbart. Et eksternt MIDI-output kan vælges med **sporets … → Output routing**. MIDI optages som noter/events; audio streames til filer.
 
@@ -58,7 +58,7 @@ Shift-klik et understøttet insert i Inspector og vælg **Save local preset**. G
 
 ## Mixer, instrumenter og inserts
 
-Mixeren ligger i et separat flydende vindue med kanalstriber og master. Åbn den med **Mixer**, **View → Mixer window** eller **F9** fra hovedvinduet. Vinduet kan flyttes, skaleres og lukkes uden at stoppe lyd; åbn det igen på samme måde. **Inserts** vælger sporet i panelet til højre. Hvert spor har sin egen kæde af instrumenter og effekter; nye instrumenter erstatter det eksisterende instrument, mens effekter placeres efter instrumentet og før volumen. Send-inserts kan ligge efter volumen.
+Mixeren ligger i et separat flydende vindue (med **Always on top**-knap) opdelt i 3 dock-zoner (venstre, midte, højre) med **Master** fastgjort til venstre og 4 tomme standardkanaler. Åbn den med **Mixer**, **View → Mixer window** eller **F9** fra hovedvinduet. Klik på **Master**-striben for at tilføje Master-inserts (EQ, Compressor, Delay, Reverb m.m.) i Inspectoren. Kanaler med aktive sends viser kompakte drejeknapper (Send-knobs) nederst på kanalstriben. Vinduet kan flyttes, skaleres og lukkes uden at stoppe lyd; åbn det igen på samme måde. **Inserts** vælger sporet i panelet til højre. Hvert spor har sin egen kæde af instrumenter og effekter; nye instrumenter erstatter det eksisterende instrument, mens effekter placeres efter instrumentet og før volumen. Send-inserts kan ligge efter volumen.
 
 Inspector-knapperne **EQ**, **Compressor**, **Delay** og **Reverb** opretter et internt insert første gang. Derefter slår knappen det første tilsvarende insert til eller bypasser det. **+ Insert / instrument** tilbyder interne plugins og scannede native plugins. Afkrydsningen bypasser/aktiverer et plugin; x fjerner det. Klik på navnet åbner editoren, Shift+klik giver omarrangering. Interne effekter har en parametereditor; eksterne plugins bruger egen editor eller en generisk editor. Sampleren åbner også en filvælger til lydfil (root note MIDI 60).
 

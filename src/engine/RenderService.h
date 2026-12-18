@@ -25,6 +25,8 @@ public:
 
     void renderMix(Session& session, const juce::File& dest, bool midi, CompletionCallback onComplete);
     void renderStems(Session& session, const juce::File& folder, CompletionCallback onComplete);
+    void bounceRange(Session& session, te::TimeRange range, const juce::Array<te::Track*>& tracks,
+                     const juce::File& dest, CompletionCallback onComplete);
 
 private:
     void renderNextStem(Session& session, juce::File folder, juce::Array<te::Track*> tracks, int index, CompletionCallback onComplete);

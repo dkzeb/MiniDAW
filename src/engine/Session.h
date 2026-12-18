@@ -20,6 +20,7 @@ public:
     juce::File file;
     int selectedTrack = 0;
     int selectedLane = 0;
+    bool masterSelected = false;
     int tool = 0;
     te::Clip::Ptr selectedClip;
     juce::ValueTree selectedAutomation;
@@ -33,6 +34,11 @@ public:
     bool saveAs(const juce::File& targetFile);
     bool isUntitled() const;
     void setBpm(double newBpm);
+    te::Edit::CountIn countInMode() const;
+    void setCountInMode(te::Edit::CountIn mode);
+    bool punchInOut() const;
+    void setPunchInOut(bool enabled);
+    int unpackClipTakesToSubTracks(te::WaveAudioClip& clip);
     void setClipStretchMode(te::AudioClipBase& clip, te::TimeStretcher::Mode mode, bool enableAutoTempo = true);
     void fitClipToBars(te::AudioClipBase& clip, double targetBars, bool useLoopRegion = true);
     void scaleClipStretch(te::AudioClipBase& clip, double lengthMultiplier);

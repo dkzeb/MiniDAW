@@ -170,6 +170,7 @@ private:
     void scanPlugins();
     void exportDialog(bool midi);
     void exportStemsDialog();
+    void bounceSelection();
 
     void timerCallback() override;
     void valueTreePropertyChanged(juce::ValueTree&, const juce::Identifier&) override { stateChanged(); }

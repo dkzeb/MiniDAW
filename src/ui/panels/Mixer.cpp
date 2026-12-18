@@ -23,9 +23,10 @@ ChannelStrip::ChannelStrip(te::AudioTrack* t, te::VolumeAndPanPlugin::Ptr v,
                            ReferenceCountedObjectPtr<te::LevelMeterPlugin> m,
                            Colour colour, const String& groupName,
                            const String& routeBadge, int insertCount,
-                           bool isSelected, std::function<void()> selectedCb,
+                           bool isSelected, std::vector<SendSlot> sends,
+                           std::function<void()> selectedCb,
                            std::function<void(Component*)> menuCb)
-    : track(t), volume(v), meter(m), stripColour(colour), groupText(groupName),
+    : track(t), volume(v), meter(m), sendSlots(std::move(sends)), stripColour(colour), groupText(groupName),
       selectedStrip(isSelected), onSelected(std::move(selectedCb)), onMenu(std::move(menuCb)) {
     for (auto* c : std::initializer_list<Component*>{ &name, &routeLabel, &fader, &pan, &select, &options, &mute, &solo })
         addAndMakeVisible(c);
@@ -53,9 +54,9 @@ ChannelStrip::ChannelStrip(te::AudioTrack* t, te::VolumeAndPanPlugin::Ptr v,
     pan.onValueChange = [this] { if (volume) volume->setPan((float)pan.getValue()); };
     pan.setTooltip("Channel pan (double-click to center)");
 
-    select.onClick = [this] { if (onSelected) onSelected(); };
-    select.setEnabled(t != nullptr);
-    options.onClick = [this] { if (onMenu) onMenu(&options); };
+    select.onClick = [this] { if (auto fn = onSelected) fn(); };
+    select.setEnabled(true); // Master is selectable for Master inserts too
+    options.onClick = [this] { if (auto fn = onMenu) fn(&options); };
     options.setVisible(t != nullptr);
     mute.setEnabled(t != nullptr);
     solo.setEnabled(t != nullptr);
@@ -64,6 +65,25 @@ ChannelStrip::ChannelStrip(te::AudioTrack* t, te::VolumeAndPanPlugin::Ptr v,
     if (track) {
         mute.setToggleState(track->isMuted(false), dontSendNotification);
         solo.setToggleState(track->isSolo(false), dontSendNotification);
+    }
+
+    const int maxKnobs = jmin(3, (int)sendSlots.size());
+    for (int i = 0; i < maxKnobs; ++i) {
+        auto* k = sendKnobs.add(new Slider(Slider::RotaryHorizontalVerticalDrag, Slider::NoTextBox));
+        k->setRange(-60.0, 6.0, 0.2);
+        k->setDoubleClickReturnValue(true, -12.0);
+        auto plug = sendSlots[(size_t)i].plugin;
+        const String lbl = sendSlots[(size_t)i].label;
+        k->setValue(plug ? plug->getGainDb() : -12.0, dontSendNotification);
+        k->setTooltip("Send to " + lbl + ": " + String(plug ? plug->getGainDb() : -12.0f, 1) + " dB (double-click -12 dB)");
+        k->onDragStart = [plug] { if (plug) plug->edit.getUndoManager().beginNewTransaction("Send level"); };
+        k->onValueChange = [k, plug, lbl] {
+            if (plug) {
+                plug->setGainDb((float)k->getValue());
+                k->setTooltip("Send to " + lbl + ": " + String(k->getValue(), 1) + " dB");
+            }
+        };
+        addAndMakeVisible(k);
     }
     if (meter) meter->measurer.addClient(meterClient);
 }
@@ -80,11 +100,11 @@ void ChannelStrip::updateMeter(float master) {
 }
 
 void ChannelStrip::mouseUp(const MouseEvent& e) {
-    if (e.mods.isPopupMenu() && track && onMenu) {
-        onMenu(this);
+    if (e.mods.isPopupMenu() && track) {
+        if (auto fn = onMenu) fn(this);
         return;
     }
-    if (track && onSelected) onSelected();
+    if (auto fn = onSelected) fn();
 }
 
 void ChannelStrip::paint(Graphics& g) {
@@ -136,6 +156,14 @@ void ChannelStrip::resized() {
     fader.setBounds(30, 118, 44, 106);
     mute.setBounds(5, 227, 45, 23);
     solo.setBounds(54, 227, 45, 23);
+    if (!sendKnobs.isEmpty()) {
+        const int n = sendKnobs.size();
+        const int kw = jmin(30, (getWidth() - 10) / n);
+        const int totalW = n * kw;
+        const int startX = (getWidth() - totalW) / 2;
+        for (int i = 0; i < n; ++i)
+            sendKnobs[i]->setBounds(startX + i * kw, 254, kw, 28);
+    }
 }
 
 Mixer::Mixer(Session& session) : s(session) {
@@ -199,26 +227,44 @@ ChannelStrip* Mixer::createStripFor(te::AudioTrack* t, int trackIndex) {
     }
 
     int fxCount = 0;
-    for (auto* p : t->pluginList.getPlugins())
+    std::vector<ChannelStrip::SendSlot> sendSlots;
+    for (auto* p : t->pluginList.getPlugins()) {
+        if (auto* auxSend = dynamic_cast<te::AuxSendPlugin*>(p)) {
+            String destName = "Bus " + String(auxSend->busNumber.get() + 1);
+            for (auto* other : te::getAudioTracks(*s.edit))
+                for (auto* op : other->pluginList.getPlugins())
+                    if (auto* ret = dynamic_cast<te::AuxReturnPlugin*>(op); ret && ret->busNumber.get() == auxSend->busNumber.get())
+                        destName = other->getName();
+            sendSlots.push_back({ juce::ReferenceCountedObjectPtr<te::AuxSendPlugin>(auxSend), destName });
+            continue;
+        }
         if (p != t->getVolumePlugin() && p != t->getLevelMeterPlugin()
             && !dynamic_cast<te::AuxReturnPlugin*>(p)
             && p->getPluginType() != "minidawSpectrumTap")
             ++fxCount;
+    }
 
     return new ChannelStrip(
         t, t->getVolumePlugin(), t->getLevelMeterPlugin(),
         col, displayGrp, badge, fxCount,
-        s.selectedTrack == trackIndex,
+        !s.masterSelected && s.selectedTrack == trackIndex,
+        std::move(sendSlots),
         [this, trackIndex] {
-            s.selectedTrack = trackIndex;
-            if (selected) selected();
-            rebuild();
+            auto* self = this;
+            self->s.masterSelected = false;
+            self->s.selectedTrack = trackIndex;
+            if (self->selected) self->selected();
+            else self->rebuild();
         },
         [this, trackPtr = te::AudioTrack::Ptr(t), trackIndex](Component* anchor) {
+            auto* self = this;
+            auto tr = trackPtr;
+            const int idx = trackIndex;
             const auto screenArea = anchor ? anchor->getScreenBounds() : Rectangle<int>();
-            s.selectedTrack = trackIndex;
-            if (selected) selected();
-            if (trackPtr) showStripMenu(*trackPtr, trackIndex, screenArea);
+            self->s.masterSelected = false;
+            self->s.selectedTrack = idx;
+            if (self->selected) self->selected();
+            if (tr) self->showStripMenu(*tr, idx, screenArea);
         });
 }
 
@@ -228,10 +274,20 @@ void Mixer::rebuild() {
     rightStrips.clear();
     if (!s.edit) return;
 
-    // 1. MASTER is always pinned furthest to the left
+    // 1. MASTER is always pinned furthest to the left (and clickable for Master inserts!)
+    int masterFx = 0;
+    for (auto* p : s.edit->getMasterPluginList().getPlugins())
+        if (p != s.edit->getMasterVolumePlugin() && p->getPluginType() != "minidawSpectrumTap")
+            ++masterFx;
     auto* master = leftStrips.add(new ChannelStrip(
         nullptr, s.edit->getMasterVolumePlugin(), nullptr,
-        Palette::accent, "MASTER", "Main Out", 0, false, [] {}));
+        Palette::accent, "MASTER", "Main Out", masterFx, s.masterSelected, {},
+        [this] {
+            auto* self = this;
+            self->s.masterSelected = true;
+            if (self->selected) self->selected();
+            else self->rebuild();
+        }));
     addAndMakeVisible(master);
 
     auto tracks = te::getAudioTracks(*s.edit);
@@ -498,7 +554,7 @@ void Mixer::resized() {
     const int pad = 8;
     const int stripW = 104;
     const int stripStep = 108;
-    const int stripH = 256;
+    const int stripH = 286;
     const int topY = 38;
 
     addChannelBtn.setBounds(8, 4, 82, 24);

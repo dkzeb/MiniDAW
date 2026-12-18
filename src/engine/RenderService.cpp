@@ -63,6 +63,40 @@ void RenderService::renderStems(Session& session, const File& folder, Completion
     renderNextStem(session, folder, std::move(tracks), 0, std::move(onComplete));
 }
 
+void RenderService::bounceRange(Session& session, te::TimeRange range, const Array<te::Track*>& tracks,
+                                const File& dest, CompletionCallback onComplete) {
+    if (!session.edit || tracks.isEmpty() || range.getLength().inSeconds() <= 0.01) {
+        if (onComplete) onComplete(false, "Nothing selected to bounce");
+        return;
+    }
+    session.edit->getTransport().stop(false, false);
+    if (session.playlist) session.playlist->compileAutomation();
+
+    te::Renderer::Parameters p(*session.edit);
+    p.tracksToDo = te::toBitSet(tracks);
+    p.destFile = dest;
+    p.audioFormat = &wavFormat;
+    p.bitDepth = 24;
+    p.sampleRateForAudio = 48000;
+    p.time = range;
+    p.createMidiFile = false;
+    p.useMasterPlugins = false;
+    p.canRenderInMono = false;
+
+    rendering = true;
+    auto token = alive;
+    activeHandle = te::EditRenderer::render(p, [this, token, cb = std::move(onComplete)](auto result) {
+        const bool ok = result.has_value();
+        auto message = ok ? result->getFullPathName() : "Bounce failed: " + String(result.error());
+        MessageManager::callAsync([this, token, ok, message, cb] {
+            if (!*token) return;
+            rendering = false;
+            activeHandle.reset();
+            if (cb) cb(ok, message);
+        });
+    });
+}
+
 void RenderService::renderNextStem(Session& session, File folder, Array<te::Track*> tracks, int index, CompletionCallback onComplete) {
     if (!isPositiveAndBelow(index, tracks.size())) {
         rendering = false;

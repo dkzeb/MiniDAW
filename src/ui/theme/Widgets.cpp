@@ -67,10 +67,19 @@ int ZoomScrollBar::hitZone(int pos) const {
 }
 
 void ZoomScrollBar::setRange(double total, double start, double span, double minVisible) {
-    totalSpan = jmax(total, minVisible);
-    viewStart = jmax(0.0, start);
-    viewSpan = jmax(minVisible, span);
-    minSpan = jmax(1e-4, minVisible);
+    const double newTotal = jmax(total, minVisible);
+    const double newStart = jmax(0.0, start);
+    const double newSpan = jmax(minVisible, span);
+    const double newMin = jmax(1e-4, minVisible);
+    if (std::abs(newTotal - totalSpan) < 1e-6
+        && std::abs(newStart - viewStart) < 1e-6
+        && std::abs(newSpan - viewSpan) < 1e-6
+        && std::abs(newMin - minSpan) < 1e-6)
+        return;
+    totalSpan = newTotal;
+    viewStart = newStart;
+    viewSpan = newSpan;
+    minSpan = newMin;
     repaint();
 }
 

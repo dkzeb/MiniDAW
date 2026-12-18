@@ -78,6 +78,11 @@ enum CommandId : int {
     cmdAllClipsStretchDefault = 1310,
     cmdAllClipsStretchDisable = 1311,
     cmdAllClipsResetStretch = 1312,
+    cmdBounceSelection = 1313,
+    cmdCountInOff = 1314,
+    cmdCountIn1Bar = 1315,
+    cmdCountIn2Bar = 1316,
+    cmdTogglePunch = 1317,
 
     // Time-stretch mode range [1400, 1420) for selection, [1420, 1440) for all clips
     cmdTimeStretchBase = 1400,

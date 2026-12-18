@@ -3,6 +3,7 @@
 #include "core/TimeUtils.h"
 #include "core/WindowGeometry.h"
 #include "engine/Session.h"
+#include "platform/PluginScanner.h"
 #include "platform/Updater.h"
 #include "ui/editors/EqualiserEditor.h"
 #include "ui/editors/PianoRoll.h"
@@ -721,6 +722,33 @@ bool SelfTestRunner::runAll(Session& s, const File& dir) {
                 s.playlist->lane(1).setProperty("muted", true, nullptr);
                 ok &= check(s.playlist->laneMuted(2), "muting parent track mutes its sub-track");
                 s.playlist->lane(1).setProperty("muted", false, nullptr);
+            }
+
+            // Count-in, punch in/out, Master inserts & out-of-process scanner command parsing
+            {
+                s.setCountInMode(te::Edit::CountIn::twoBar);
+                const bool ci2 = s.countInMode() == te::Edit::CountIn::twoBar && s.edit->clickTrackEnabled;
+                s.setCountInMode(te::Edit::CountIn::none);
+                s.setPunchInOut(true);
+                const bool punchOn = s.punchInOut();
+                s.setPunchInOut(false);
+                ok &= check(ci2 && s.countInMode() == te::Edit::CountIn::none && punchOn && !s.punchInOut(),
+                            "count-in bars and punch in/out recording modes toggle cleanly");
+
+                const int beforeMaster = s.edit->getMasterPluginList().getPlugins().size();
+                s.masterSelected = true;
+                s.addPlugin(te::EqualiserPlugin::xmlTypeName);
+                s.addPlugin(te::FourOscPlugin::xmlTypeName); // Must be ignored on Master
+                const int afterMaster = s.edit->getMasterPluginList().getPlugins().size();
+                s.masterSelected = false;
+                ok &= check(afterMaster == beforeMaster + 1,
+                            "Master bus accepts effect inserts and rejects synth instruments");
+
+                int exitCode = -1;
+                const bool normalIgnored = !OutOfProcessPluginScanner::runChildScanIfRequested("--self-test /tmp", exitCode);
+                const bool malformedHandled = OutOfProcessPluginScanner::runChildScanIfRequested("--scan-plugin-file VST3", exitCode) && exitCode != 0;
+                ok &= check(normalIgnored && malformedHandled,
+                            "out-of-process plugin scanner parses child scan requests safely");
             }
 
             // 4-band EQ analytical biquad frequency response check
