@@ -11,6 +11,11 @@ class Session;
 
 class ChannelStrip : public juce::Component {
 public:
+    struct SendSlot {
+        juce::ReferenceCountedObjectPtr<te::AuxSendPlugin> plugin;
+        juce::String label;
+    };
+
     ChannelStrip(te::AudioTrack* t, te::VolumeAndPanPlugin::Ptr v,
                  juce::ReferenceCountedObjectPtr<te::LevelMeterPlugin> m,
                  juce::Colour colour,
@@ -18,6 +23,7 @@ public:
                  const juce::String& routeBadge,
                  int insertCount,
                  bool isSelected,
+                 std::vector<SendSlot> sends,
                  std::function<void()> selected,
                  std::function<void(juce::Component*)> menu = {});
     ~ChannelStrip() override;
@@ -38,6 +44,8 @@ private:
     juce::Slider pan { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
     juce::TextButton select { "Inserts" }, options { "..." };
     juce::ToggleButton mute { "M" }, solo { "S" };
+    std::vector<SendSlot> sendSlots;
+    juce::OwnedArray<juce::Slider> sendKnobs;
     float level = -100.0f;
     juce::Colour stripColour;
     juce::String groupText;

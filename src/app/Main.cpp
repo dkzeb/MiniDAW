@@ -1,5 +1,6 @@
 #include "app/Workstation.h"
 #include "engine/Session.h"
+#include "platform/PluginScanner.h"
 #include "testing/SelfTestRunner.h"
 #include "ui/theme/Theme.h"
 
@@ -47,6 +48,14 @@ public:
     bool moreThanOneInstanceAllowed() override { return true; }
 
     void initialise(const String& commandLine) override {
+        {
+            int childExit = 0;
+            if (OutOfProcessPluginScanner::runChildScanIfRequested(commandLine, childExit)) {
+                setApplicationReturnValue(childExit);
+                quit();
+                return;
+            }
+        }
         if (te::PluginManager::startChildProcessPluginScan(commandLine)) return;
         LookAndFeel::setDefaultLookAndFeel(&theme);
 

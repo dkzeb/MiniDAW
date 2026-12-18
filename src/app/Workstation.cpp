@@ -199,7 +199,8 @@ void Workstation::wireTransport() {
             }
             if (s.playlist) s.playlist->compileAutomation();
             clock.repaint();
-            timeline.repaint();
+            timeline.syncScrollbars();
+    timeline.repaint();
             if (!bpm.isMouseButtonDown()) syncInspector();
         }
     };
@@ -736,6 +737,7 @@ void Workstation::refresh() {
     clipTools.setEnabled(timeline.totalSelectedCount() > 0);
     pianoButton.setEnabled(dynamic_cast<te::MidiClip*>(s.selectedClip.get()) != nullptr);
     status.setText((renderService.isRendering() ? "Rendering...  " : "") + s.message + (dirty ? "  /  unsaved" : "") + "  |  " + s.file.getFullPathName(), dontSendNotification);
+    timeline.syncScrollbars();
     timeline.repaint();
     mixer.updateMeters(jmax(masterL, masterR));
     startTimer(t.isPlaying() ? (economy.getToggleState() ? 100 : 50) : 500);
@@ -838,6 +840,29 @@ void Workstation::present(PopupMenu menu, Component* anchor) {
                 safe->syncInspector();
                 return;
             }
+            case cmdBounceSelection:
+                safe->bounceSelection();
+                return;
+            case cmdCountInOff:
+                safe->s.setCountInMode(te::Edit::CountIn::none);
+                safe->s.message = "Count-in: Off";
+                safe->refresh();
+                return;
+            case cmdCountIn1Bar:
+                safe->s.setCountInMode(te::Edit::CountIn::oneBar);
+                safe->s.message = "Count-in: 1 Bar";
+                safe->refresh();
+                return;
+            case cmdCountIn2Bar:
+                safe->s.setCountInMode(te::Edit::CountIn::twoBar);
+                safe->s.message = "Count-in: 2 Bars";
+                safe->refresh();
+                return;
+            case cmdTogglePunch:
+                safe->s.setPunchInOut(!safe->s.punchInOut());
+                safe->s.message = safe->s.punchInOut() ? "Punch In/Out enabled on loop region" : "Punch In/Out disabled";
+                safe->refresh();
+                return;
             default: break;
         }
         if (id >= cmdTimeStretchBase && id < cmdTimeStretchEnd) {
@@ -950,12 +975,21 @@ void Workstation::showCategory(int category, Component* anchor) {
         menu.addItem(cmdAllClipsStretchDisable, "Disable Stretch mode on all audio clips", audioCount > 0);
         menu.addItem(cmdAllClipsResetStretch, "Reset stretch (1.0x) on all audio clips", audioCount > 0);
         menu.addSeparator();
+        menu.addItem(cmdBounceSelection, "Consolidate / Bounce selected clips to audio", !timeline.effectiveSelectedClips().isEmpty());
         menu.addItem(cmdMidiNoteTools, "MIDI note tools...", dynamic_cast<te::MidiClip*>(s.selectedClip.get()) != nullptr);
     } else if (category == 5) {
         menuCommand(menu, cmdAudioSettings, "Audio / MIDI devices...");
-        menuCommand(menu, cmdScanPlugins, "Plugin scanner...");
+        menuCommand(menu, cmdScanPlugins, "Plugin scanner (isolated)...");
         menuCommand(menu, cmdRefreshIO, "Refresh inputs");
         menu.addSeparator();
+        PopupMenu recMenu;
+        const auto ci = s.countInMode();
+        recMenu.addItem(cmdCountInOff, "Count-in: Off", true, ci == te::Edit::CountIn::none);
+        recMenu.addItem(cmdCountIn1Bar, "Count-in: 1 Bar", true, ci == te::Edit::CountIn::oneBar);
+        recMenu.addItem(cmdCountIn2Bar, "Count-in: 2 Bars", true, ci == te::Edit::CountIn::twoBar);
+        recMenu.addSeparator();
+        recMenu.addItem(cmdTogglePunch, "Punch In/Out on Loop Region", true, s.punchInOut());
+        menu.addSubMenu("Recording", recMenu);
         menu.addItem(cmdToggleMonoInputs, "Mono audio inputs", true, s.monoAudioInputs());
     } else if (category == 6) {
         menu.addItem(cmdUserGuide, "User Guide / Manual...");
@@ -1154,6 +1188,8 @@ void Workstation::showClipMenu(Component* anchor) {
         menu.addItem(cmdOpenPiano, "Open piano roll", dynamic_cast<te::MidiClip*>(clips[0].get()) != nullptr);
     menuCommand(menu, cmdSplitClip, "Split at playhead");
     menuCommand(menu, cmdLoopSelection, total > 1 ? "Loop selected region" : "Loop this clip");
+    if (!clips.isEmpty())
+        menu.addItem(cmdBounceSelection, total > 1 ? "Consolidate / Bounce selection to audio" : "Bounce clip to audio");
 
     Array<te::AudioClipBase*> audioClips;
     bool anyStretched = false, anyCanEffects = false, allNorm = true, allRev = true;
@@ -1512,12 +1548,23 @@ void Workstation::showRecordMenu() {
     for (int i = 0; i < s.playlist->numLanes(); ++i)
         laneMenu.addItem(1000 + i, s.playlist->lane(i)["name"].toString(), true, i == s.selectedLane);
     menu.addSeparator();
-    menu.addSubMenu("Target playlist lane", laneMenu);
+    PopupMenu ciMenu;
+    const auto ci = s.countInMode();
+    ciMenu.addItem(2010, "Off", true, ci == te::Edit::CountIn::none);
+    ciMenu.addItem(2011, "1 Bar", true, ci == te::Edit::CountIn::oneBar);
+    ciMenu.addItem(2012, "2 Bars", true, ci == te::Edit::CountIn::twoBar);
+    menu.addSubMenu("Count-in", ciMenu);
+    menu.addItem(2013, "Punch In/Out on Loop Region", true, s.punchInOut());
+    menu.addSubMenu("Target playlist track", laneMenu);
     menu.addItem(2001, "Audio / MIDI devices...");
     auto state = s.edit->state;
     menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&record), [safe = SafePointer<Workstation>(this), state](int id) {
         if (!safe || !id || safe->s.edit->state != state) return;
         if (id == 2001) { safe->audioSettings(); return; }
+        if (id == 2010) { safe->s.setCountInMode(te::Edit::CountIn::none); safe->s.message = "Count-in: Off"; safe->refresh(); return; }
+        if (id == 2011) { safe->s.setCountInMode(te::Edit::CountIn::oneBar); safe->s.message = "Count-in: 1 Bar"; safe->refresh(); return; }
+        if (id == 2012) { safe->s.setCountInMode(te::Edit::CountIn::twoBar); safe->s.message = "Count-in: 2 Bars"; safe->refresh(); return; }
+        if (id == 2013) { safe->s.setPunchInOut(!safe->s.punchInOut()); safe->refresh(); return; }
         if (id >= 1000 && id < 2000) {
             safe->s.selectedLane = jlimit(0, safe->s.playlist->numLanes() - 1, id - 1000);
             safe->syncInspector();
@@ -1943,17 +1990,86 @@ void Workstation::exportStemsDialog() {
     });
 }
 
+void Workstation::bounceSelection() {
+    if (renderService.isRendering() || s.edit->getTransport().isRecording()) return;
+    auto clips = timeline.effectiveSelectedClips();
+    if (clips.isEmpty()) {
+        s.message = "Select one or more clips to bounce";
+        refresh();
+        return;
+    }
+    double minStart = 1e18, maxEnd = 0.0;
+    int targetLane = 0;
+    Array<te::Track*> tracks;
+    for (auto* c : clips) {
+        minStart = jmin(minStart, c->getPosition().getStart().inSeconds());
+        maxEnd = jmax(maxEnd, c->getPosition().getEnd().inSeconds());
+        targetLane = jmax(targetLane, s.playlist->laneOf(*c));
+        if (auto* tr = c->getTrack())
+            tracks.addIfNotAlreadyThere(tr);
+    }
+    if (tracks.isEmpty() || maxEnd <= minStart + 0.01) return;
+
+    auto mediaDir = s.file.getParentDirectory().getChildFile("Media");
+    mediaDir.createDirectory();
+    auto dest = mediaDir.getNonexistentChildFile("Bounce", ".wav");
+
+    setEnabled(false);
+    s.message = "Consolidating selection to audio...";
+    refresh();
+    renderService.bounceRange(s, { tp(minStart), tp(maxEnd) }, tracks, dest,
+        [safe = SafePointer<Workstation>(this), dest, minStart, targetLane, clips](bool ok, const String& msg) {
+            if (!safe) return;
+            safe->setEnabled(true);
+            if (!ok || !dest.existsAsFile()) {
+                safe->s.message = msg;
+                safe->refresh();
+                return;
+            }
+            safe->transaction("Consolidate / Bounce selection");
+            for (auto* c : clips)
+                if (c && c->getTrack() != nullptr)
+                    c->state.setProperty("minidawOwnMute", true, safe->s.playlist->undo());
+            const int destLane = safe->s.playlist->firstFreeLane(minStart, targetLane + 1);
+            safe->s.selectedLane = destLane;
+            safe->s.edit->getTransport().setPosition(tp(minStart));
+            safe->s.importFile(dest);
+            safe->s.playlist->applyLaneMutes();
+            safe->s.playlist->ensureFreeLanesAtEnd(8);
+            safe->s.message = "Bounced to " + dest.getFileName() + " (originals muted)";
+            safe->syncInspector();
+        });
+}
+
 void Workstation::timerCallback() {
     auto& t = s.edit->getTransport();
     bool armed = false;
     for (auto* in : s.edit->getAllInputDevices())
         for (auto* tr : te::getAudioTracks(*s.edit))
             if (in->isRecordingEnabled(tr->itemID)) { armed = true; break; }
-    bool active = t.isPlaying() || t.isRecording() || armed;
-    if (t.isPlaying() || t.isRecording()) { refresh(); timeline.updateLive(); }
-    else if (armed) timeline.updateLive();
-    startTimer(active ? 50 : 500);
-    if (!t.isPlaying() && !t.isRecording() && !renderService.isRendering() && dirty && !s.isUntitled()
+    const bool playingOrRec = t.isPlaying() || t.isRecording();
+    const bool active = playingOrRec || armed;
+    const bool needLiveEngine = active || !economy.getToggleState() || windowManager.isPianoVisible() || renderService.isRendering();
+    if (s.edit->playInStopEnabled != needLiveEngine)
+        s.edit->playInStopEnabled = needLiveEngine;
+    if (!needLiveEngine && t.isPlayContextActive())
+        t.freePlaybackContext();
+    else if (needLiveEngine && !t.isPlayContextActive() && !renderService.isRendering())
+        t.ensureContextAllocated();
+
+    if (playingOrRec) {
+        refresh();
+        timeline.updateLive();
+    } else if (armed) {
+        timeline.updateLive();
+    } else if (masterL > -95.0f || masterR > -95.0f) {
+        masterL = jmax(-100.0f, masterL - 12.0f);
+        masterR = jmax(-100.0f, masterR - 12.0f);
+        repaint(712, 33, 160, 48);
+    }
+
+    startTimer(active ? (economy.getToggleState() ? 80 : 50) : 1000);
+    if (!playingOrRec && !renderService.isRendering() && dirty && !s.isUntitled()
         && Time::getCurrentTime() - lastAutosave > RelativeTime::seconds(30)) {
         te::EditFileOperations(*s.edit).saveTempVersion(true);
         lastAutosave = Time::getCurrentTime();

@@ -60,6 +60,7 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
             &objSummary, &objNameEditor, &waveformPreview,
             &clipStartLabel, &clipStartSlider, &clipEndLabel, &clipEndSlider,
             &clipLoopToggle, &clipLoopInLabel, &clipLoopInSlider, &clipLoopOutLabel, &clipLoopOutSlider,
+            &clipTakeLabel, &clipTakeBox, &unpackTakesBtn,
             &stretchModeBox, &stretchResetBtn, &fitBarsLabel,
             &fit1BarBtn, &fit2BarBtn, &fit4BarBtn, &fit8BarBtn, &fit16BarBtn,
             &stretchHalfBtn, &stretchDoubleBtn,
@@ -237,6 +238,31 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
             refreshAudioClipControls(*ab);
             syncing = false;
             if (onRefreshNeeded) onRefreshNeeded();
+        }
+    };
+
+    clipTakeBox.setTooltip("Switch active recorded take on this clip");
+    clipTakeBox.onChange = [this] {
+        if (syncing) return;
+        if (auto* wave = dynamic_cast<te::WaveAudioClip*>(activeAudioClip())) {
+            const int idx = clipTakeBox.getSelectedItemIndex();
+            if (idx >= 0) {
+                beginTransaction("Switch clip take");
+                wave->setCurrentTake(idx);
+                syncing = true;
+                refreshAudioClipControls(*wave);
+                syncing = false;
+                if (onRefreshNeeded) onRefreshNeeded();
+            }
+        }
+    };
+    unpackTakesBtn.setTooltip("Unpack all takes to grouped sub-tracks on the playlist");
+    unpackTakesBtn.onClick = [this] {
+        if (auto* wave = dynamic_cast<te::WaveAudioClip*>(activeAudioClip())) {
+            beginTransaction("Unpack takes to sub-tracks");
+            const int n = s.unpackClipTakesToSubTracks(*wave);
+            s.message = n > 0 ? "Unpacked " + String(n) + " take(s) to sub-tracks" : "No takes to unpack";
+            if (onSyncNeeded) onSyncNeeded();
         }
     };
 
@@ -432,7 +458,7 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
             &inputs, &sourceSelector, &mixerRouteLabel, &mixerRouteBox, &trackName, &addPluginBtn })
         body.addAndMakeVisible(c);
 
-    for (auto* lbl : { &clipStartLabel, &clipEndLabel, &clipLoopInLabel, &clipLoopOutLabel, &fitBarsLabel,
+    for (auto* lbl : { &clipStartLabel, &clipEndLabel, &clipLoopInLabel, &clipLoopOutLabel, &clipTakeLabel, &fitBarsLabel,
                        &clipGainLabel, &clipPitchLabel, &clipFadeInLabel, &clipFadeOutLabel,
                        &mixerRouteLabel, &gainLabel, &panLabel }) {
         lbl->setFont(FontOptions(10.5f));
@@ -453,14 +479,20 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
     pan.setTextBoxStyle(Slider::TextBoxRight, false, 48, 20);
     gain.onDragStart = pan.onDragStart = [this] { beginTransaction("Mixer"); };
     gain.onValueChange = [this] {
-        if (!syncing)
-            if (auto* t = s.track())
-                if (auto* v = t->getVolumePlugin()) v->setVolumeDb((float)gain.getValue());
+        if (syncing) return;
+        if (s.masterSelected && s.edit) {
+            if (auto v = s.edit->getMasterVolumePlugin()) v->setVolumeDb((float)gain.getValue());
+        } else if (auto* t = s.track()) {
+            if (auto* v = t->getVolumePlugin()) v->setVolumeDb((float)gain.getValue());
+        }
     };
     pan.onValueChange = [this] {
-        if (!syncing)
-            if (auto* t = s.track())
-                if (auto* v = t->getVolumePlugin()) v->setPan((float)pan.getValue());
+        if (syncing) return;
+        if (s.masterSelected && s.edit) {
+            if (auto v = s.edit->getMasterVolumePlugin()) v->setPan((float)pan.getValue());
+        } else if (auto* t = s.track()) {
+            if (auto* v = t->getVolumePlugin()) v->setPan((float)pan.getValue());
+        }
     };
 
     trackName.onReturnKey = [this] {
@@ -523,7 +555,13 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
     sourceSelector.onChange = [this] {
         if (syncing) return;
         int source = sourceSelector.getSelectedId() - 1;
+        if (source == te::getAudioTracks(*s.edit).size()) {
+            s.masterSelected = true;
+            if (onSyncNeeded) onSyncNeeded();
+            return;
+        }
         if (!isPositiveAndBelow(source, te::getAudioTracks(*s.edit).size())) return;
+        s.masterSelected = false;
         if (s.selectedClip) {
             beginTransaction("Route playlist clip");
             if (!s.playlist->route(*s.selectedClip, *te::getAudioTracks(*s.edit)[source])) {
@@ -548,6 +586,11 @@ void InspectorPanel::beginTransaction(const String& name) {
 }
 
 te::Plugin* InspectorPanel::quickEffect(const String& type) {
+    if (s.masterSelected && s.edit) {
+        for (auto* plugin : s.edit->getMasterPluginList().getPlugins())
+            if (plugin->getPluginType() == type) return plugin;
+        return nullptr;
+    }
     if (auto* track = s.track())
         for (auto* plugin : track->pluginList.getPlugins())
             if (plugin->getPluginType() == type) return plugin;
@@ -555,8 +598,8 @@ te::Plugin* InspectorPanel::quickEffect(const String& type) {
 }
 
 void InspectorPanel::toggleQuickEffect(const String& type) {
-    if (!s.track()) return;
-    beginTransaction("Toggle channel effect");
+    if (!s.masterSelected && !s.track()) return;
+    beginTransaction(s.masterSelected ? "Toggle master effect" : "Toggle channel effect");
     if (auto* plugin = quickEffect(type)) plugin->setEnabled(!plugin->isEnabled());
     else s.addPlugin(type);
     if (onSyncNeeded) onSyncNeeded();
@@ -569,7 +612,7 @@ void InspectorPanel::syncQuickEffects() {
             { &delayBtn, te::DelayPlugin::xmlTypeName },
             { &reverbBtn, te::ReverbPlugin::xmlTypeName } }) {
         auto* plugin = quickEffect(type);
-        button->setEnabled(s.track() != nullptr);
+        button->setEnabled(s.masterSelected || s.track() != nullptr);
         button->setToggleState(plugin && plugin->isEnabled(), dontSendNotification);
     }
 }
@@ -624,6 +667,7 @@ void InspectorPanel::hideAllContextControls() {
             &objSummary, &objNameEditor, &waveformPreview,
             &clipStartLabel, &clipStartSlider, &clipEndLabel, &clipEndSlider,
             &clipLoopToggle, &clipLoopInLabel, &clipLoopInSlider, &clipLoopOutLabel, &clipLoopOutSlider,
+            &clipTakeLabel, &clipTakeBox, &unpackTakesBtn,
             &stretchModeBox, &stretchResetBtn, &fitBarsLabel,
             &fit1BarBtn, &fit2BarBtn, &fit4BarBtn, &fit8BarBtn, &fit16BarBtn,
             &stretchHalfBtn, &stretchDoubleBtn,
@@ -691,6 +735,20 @@ void InspectorPanel::refreshAudioClipControls(te::AudioClipBase& ab) {
     clipLoopInSlider.setVisible(looping);
     clipLoopOutLabel.setVisible(looping);
     clipLoopOutSlider.setVisible(looping);
+
+    auto* waveClip = dynamic_cast<te::WaveAudioClip*>(&ab);
+    const bool hasTakes = waveClip != nullptr && waveClip->hasAnyTakes();
+    clipTakeLabel.setVisible(hasTakes);
+    clipTakeBox.setVisible(hasTakes);
+    unpackTakesBtn.setVisible(hasTakes);
+    if (hasTakes) {
+        clipTakeBox.clear(dontSendNotification);
+        auto descs = waveClip->getTakeDescriptions();
+        for (int i = 0; i < descs.size(); ++i)
+            clipTakeBox.addItem(descs[i].isNotEmpty() ? descs[i] : "Take " + String(i + 1), i + 1);
+        const int curTake = jlimit(0, jmax(0, descs.size() - 1), waveClip->getCurrentTake());
+        if (descs.size() > 0) clipTakeBox.setSelectedItemIndex(curTake, dontSendNotification);
+    }
 
     waveformPreview.setClipData(
         ab.getSourceFileReference().getFile(),
@@ -816,53 +874,17 @@ void InspectorPanel::sync(const InspectorSelection& sel) {
         objSoloBtn.setVisible(true);
     }
 
-    // Track / Channel section (always synced to active source track)
-    if (auto* t = s.track()) {
-        trackTitle.setText("CHANNEL " + String(s.selectedTrack + 1), dontSendNotification);
-        sourceSelector.clear(dontSendNotification);
-        auto sources = te::getAudioTracks(*s.edit);
-        for (int i = 0; i < sources.size(); ++i)
-            sourceSelector.addItem(String(i + 1) + "  " + sources[i]->getName(), i + 1);
-        sourceSelector.setSelectedId(s.selectedTrack + 1, dontSendNotification);
-        trackName.setText(t->getName(), false);
-        mute.setToggleState(t->isMuted(false), dontSendNotification);
-        solo.setToggleState(t->isSolo(false), dontSendNotification);
-        if (auto* v = t->getVolumePlugin()) {
-            gain.setValue(v->getVolumeDb(), dontSendNotification);
-            pan.setValue(v->getPan(), dontSendNotification);
-        }
-        inputs.clear(dontSendNotification);
-        inputs.addItem("No input", 1);
-        int id = 2, current = 1;
-        bool armed = false, mon = false;
-        for (auto* in : s.edit->getAllInputDevices()) {
-            inputs.addItem(in->getInputDevice().getName(), id);
-            if (te::isOnTargetTrack(*in, *t, 0)) {
-                current = id;
-                armed = in->isRecordingEnabled(t->itemID);
-                mon = (in->getInputDevice().getMonitorMode() != te::InputDevice::MonitorMode::off);
-            }
-            ++id;
-        }
-        inputs.setSelectedId(current, dontSendNotification);
-        arm.setToggleState(armed, dontSendNotification);
+    // Track / Channel / Master section
+    auto sources = te::getAudioTracks(*s.edit);
+    sourceSelector.clear(dontSendNotification);
+    for (int i = 0; i < sources.size(); ++i)
+        sourceSelector.addItem(String(i + 1) + "  " + sources[i]->getName(), i + 1);
+    sourceSelector.addItem("MASTER  (Main Out)", sources.size() + 1);
 
-        mixerRouteBox.clear(dontSendNotification);
-        mixerRouteBox.addItem("Master (Direct)", 1);
-        auto mixChs = s.mixerChannels();
-        auto* curDest = t->getOutput().getDestinationTrack();
-        int mixSelId = 1;
-        for (int i = 0; i < mixChs.size(); ++i) {
-            if (mixChs[i] == t) continue;
-            mixerRouteBox.addItem(mixChs[i]->getName(), i + 2);
-            if (curDest == mixChs[i]) mixSelId = i + 2;
-        }
-        mixerRouteBox.setSelectedId(mixSelId, dontSendNotification);
-        monitor.setToggleState(mon, dontSendNotification);
-
+    auto buildPluginButtons = [this](const te::Plugin::Array& plugins, te::Plugin* skipVol, te::Plugin* skipMeter) {
         clearPlugins();
-        for (te::Plugin::Ptr p : t->pluginList.getPlugins()) {
-            if (p.get() == t->getVolumePlugin() || p.get() == t->getLevelMeterPlugin()
+        for (te::Plugin::Ptr p : plugins) {
+            if (p.get() == skipVol || p.get() == skipMeter
                 || p->getPluginType() == "minidawSpectrumTap") continue;
             auto* b = pluginButtons.add(new TextButton(p->getName()));
             body.addAndMakeVisible(b);
@@ -904,13 +926,80 @@ void InspectorPanel::sync(const InspectorSelection& sel) {
             auto* remove = removeButtons.add(new TextButton("x"));
             body.addAndMakeVisible(remove);
             remove->onClick = [this, p] {
-                if (onCloseEditors) onCloseEditors();
-                p->deleteFromParent();
-                MessageManager::callAsync([safe = SafePointer<InspectorPanel>(this)] {
+                auto* self = this;
+                auto plug = p;
+                if (self->onCloseEditors) self->onCloseEditors();
+                plug->deleteFromParent();
+                MessageManager::callAsync([safe = SafePointer<InspectorPanel>(self)] {
                     if (safe && safe->onSyncNeeded) safe->onSyncNeeded();
                 });
             };
         }
+    };
+
+    if (s.masterSelected && s.edit) {
+        trackTitle.setText("MASTER BUS", dontSendNotification);
+        sourceSelector.setSelectedId(sources.size() + 1, dontSendNotification);
+        trackName.setText("MASTER", false);
+        trackName.setEnabled(false);
+        inputs.setEnabled(false);
+        mixerRouteBox.setEnabled(false);
+        arm.setEnabled(false);
+        monitor.setEnabled(false);
+        mute.setEnabled(false);
+        solo.setEnabled(false);
+        if (auto v = s.edit->getMasterVolumePlugin()) {
+            gain.setValue(v->getVolumeDb(), dontSendNotification);
+            pan.setValue(v->getPan(), dontSendNotification);
+        }
+        buildPluginButtons(s.edit->getMasterPluginList().getPlugins(), s.edit->getMasterVolumePlugin().get(), nullptr);
+    } else if (auto* t = s.track()) {
+        trackTitle.setText("CHANNEL " + String(s.selectedTrack + 1), dontSendNotification);
+        sourceSelector.setSelectedId(s.selectedTrack + 1, dontSendNotification);
+        trackName.setEnabled(true);
+        inputs.setEnabled(true);
+        mixerRouteBox.setEnabled(true);
+        arm.setEnabled(true);
+        monitor.setEnabled(true);
+        mute.setEnabled(true);
+        solo.setEnabled(true);
+        trackName.setText(t->getName(), false);
+        mute.setToggleState(t->isMuted(false), dontSendNotification);
+        solo.setToggleState(t->isSolo(false), dontSendNotification);
+        if (auto* v = t->getVolumePlugin()) {
+            gain.setValue(v->getVolumeDb(), dontSendNotification);
+            pan.setValue(v->getPan(), dontSendNotification);
+        }
+        inputs.clear(dontSendNotification);
+        inputs.addItem("No input", 1);
+        int id = 2, current = 1;
+        bool armed = false, mon = false;
+        for (auto* in : s.edit->getAllInputDevices()) {
+            inputs.addItem(in->getInputDevice().getName(), id);
+            if (te::isOnTargetTrack(*in, *t, 0)) {
+                current = id;
+                armed = in->isRecordingEnabled(t->itemID);
+                mon = (in->getInputDevice().getMonitorMode() != te::InputDevice::MonitorMode::off);
+            }
+            ++id;
+        }
+        inputs.setSelectedId(current, dontSendNotification);
+        arm.setToggleState(armed, dontSendNotification);
+
+        mixerRouteBox.clear(dontSendNotification);
+        mixerRouteBox.addItem("Master (Direct)", 1);
+        auto mixChs = s.mixerChannels();
+        auto* curDest = t->getOutput().getDestinationTrack();
+        int mixSelId = 1;
+        for (int i = 0; i < mixChs.size(); ++i) {
+            if (mixChs[i] == t) continue;
+            mixerRouteBox.addItem(mixChs[i]->getName(), i + 2);
+            if (curDest == mixChs[i]) mixSelId = i + 2;
+        }
+        mixerRouteBox.setSelectedId(mixSelId, dontSendNotification);
+        monitor.setToggleState(mon, dontSendNotification);
+
+        buildPluginButtons(t->pluginList.getPlugins(), t->getVolumePlugin(), t->getLevelMeterPlugin());
     }
     syncQuickEffects();
     syncing = false;
@@ -975,6 +1064,12 @@ void InspectorPanel::layoutBody() {
         if (clipLoopInSlider.isVisible()) {
             clipLoopInLabel.setBounds(pad, y, 44, 22); clipLoopInSlider.setBounds(pad + 44, y, cw - 44, 22); y += 25;
             clipLoopOutLabel.setBounds(pad, y, 44, 22); clipLoopOutSlider.setBounds(pad + 44, y, cw - 44, 22); y += 27;
+        }
+        if (clipTakeBox.isVisible()) {
+            clipTakeLabel.setBounds(pad, y, 40, 22);
+            clipTakeBox.setBounds(pad + 42, y, cw - 98, 22);
+            unpackTakesBtn.setBounds(pad + cw - 52, y, 52, 22);
+            y += 27;
         }
 
         stretchModeBox.setBounds(pad, y, cw - 34, 24);

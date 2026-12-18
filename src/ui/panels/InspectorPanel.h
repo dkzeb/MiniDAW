@@ -110,6 +110,9 @@ private:
     juce::Slider clipLoopInSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::Label clipLoopOutLabel { {}, "L-OUT" };
     juce::Slider clipLoopOutSlider { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+    juce::Label clipTakeLabel { {}, "TAKE" };
+    juce::ComboBox clipTakeBox;
+    juce::TextButton unpackTakesBtn { "Unpack" };
     juce::ComboBox stretchModeBox;
     juce::TextButton stretchResetBtn { "1x" };
     juce::Label fitBarsLabel { {}, "FIT" };

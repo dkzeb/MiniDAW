@@ -421,6 +421,7 @@ private:
         double total = (double)visibleLaneCount() * rowHeight;
         return juce::jmax(0.0, total - (getHeight() - ruler - sb));
     }
+public:
     void syncScrollbars() {
         if(syncingScroll || !s.playlist) return;
         syncingScroll=true;
@@ -438,6 +439,7 @@ private:
         vScroll.setRange(juce::jmax(totalLanes,startLane+viewLanes),startLane,viewLanes,gh/180.0);
         syncingScroll=false;
     }
+private:
     void selectSingle(te::Clip* c,juce::ValueTree a) {
         selectedClips.clear();selectedAutos.clear();
         s.selectedClip=c;s.selectedAutomation=a;
@@ -555,7 +557,6 @@ public:
     }
     void paint(juce::Graphics& g) override {
         g.fillAll(Palette::bg);if(!s.playlist) return;
-        syncScrollbars();
         int gw=getWidth()-sb,gh=getHeight()-sb;
         g.setColour(Palette::panel);g.fillRect(0,0,getWidth(),ruler);g.setFont(11.0f);
         g.saveState();g.reduceClipRegion(header,0,gw-header,gh);

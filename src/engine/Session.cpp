@@ -1,6 +1,7 @@
 #include "engine/Session.h"
 #include "engine/EngineBehaviours.h"
 #include "engine/SpectrumTapPlugin.h"
+#include "platform/PluginScanner.h"
 #include "core/TimeUtils.h"
 
 #include <utility>
@@ -18,6 +19,8 @@ Session::Session(bool offline)
     // ring buffers so high-channel virtual devices (e.g. PipeWire ALSA 128ch) stay bounded.
     engine.getPropertyStorage().setProperty(te::SettingID::retrospectiveRecord, 0);
     engine.getPluginManager().createBuiltInType<SpectrumTapPlugin>();
+    if (!offline)
+        engine.getPluginManager().knownPluginList.setCustomScanner(std::make_unique<OutOfProcessPluginScanner>(10000));
     if (!offline) {
         auto& dm = engine.getDeviceManager();
         dm.initialise(2, 2);
@@ -134,6 +137,46 @@ void Session::setBpm(double newBpm) {
         tempo->setBpm(newBpm);
         edit->tempoSequence.updateTempoData();
     }
+}
+
+te::Edit::CountIn Session::countInMode() const {
+    return edit ? edit->getCountInMode() : te::Edit::CountIn::none;
+}
+
+void Session::setCountInMode(te::Edit::CountIn mode) {
+    if (!edit) return;
+    edit->setCountInMode(mode);
+    if (mode != te::Edit::CountIn::none)
+        edit->clickTrackEnabled = true;
+}
+
+bool Session::punchInOut() const {
+    return edit && edit->recordingPunchInOut.get();
+}
+
+void Session::setPunchInOut(bool enabled) {
+    if (edit) edit->recordingPunchInOut = enabled;
+}
+
+int Session::unpackClipTakesToSubTracks(te::WaveAudioClip& clip) {
+    if (!edit || !playlist || !clip.hasAnyTakes()) return 0;
+    const int baseLane = playlist->laneOf(clip);
+    auto* um = &edit->getUndoManager();
+    auto unpacked = clip.unpackTakes(false);
+    int placed = 0;
+    for (auto* c : unpacked) {
+        if (!c) continue;
+        const int targetLane = playlist->insertLaneAt(baseLane + 1 + placed,
+                                                      "Take " + String(placed + 1), um);
+        playlist->setSubLane(targetLane, true, um);
+        playlist->assign(*c, targetLane, um);
+        ++placed;
+    }
+    if (placed > 0) {
+        playlist->ensureFreeLanesAtEnd(8);
+        playlist->applyLaneMutes();
+    }
+    return placed;
 }
 
 void Session::setClipStretchMode(te::AudioClipBase& clip, te::TimeStretcher::Mode mode, bool enableAutoTempo) {
@@ -553,6 +596,20 @@ int Session::scaleKey() const {
 }
 
 void Session::addPlugin(const String& type, const PluginDescription& desc) {
+    if (!edit) return;
+    if (masterSelected) {
+        if (auto p = edit->getPluginCache().createNewPlugin(type, desc)) {
+            if (auto* external = dynamic_cast<te::ExternalPlugin*>(p.get()); external && !external->getAudioPluginInstance()) {
+                message = "Plugin could not be loaded: " + desc.name;
+                return;
+            }
+            if (p->isSynth()) return; // Do not insert synth instruments on Master bus
+            auto& list = edit->getMasterPluginList();
+            const int volIdx = list.indexOf(edit->getMasterVolumePlugin());
+            list.insertPlugin(p, volIdx >= 0 ? volIdx : -1, nullptr);
+        }
+        return;
+    }
     if (auto* t = track()) {
         if (auto p = edit->getPluginCache().createNewPlugin(type, desc)) {
             if (auto* external = dynamic_cast<te::ExternalPlugin*>(p.get()); external && !external->getAudioPluginInstance()) {
