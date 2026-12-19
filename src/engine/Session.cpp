@@ -88,6 +88,14 @@ te::AudioTrack* Session::track() const {
     return isPositiveAndBelow(selectedTrack, tracks.size()) ? tracks[selectedTrack] : nullptr;
 }
 
+void Session::replaceEdit(std::unique_ptr<te::Edit> next) {
+    if (auto* ui = dynamic_cast<NativeUIBehaviour*>(&engine.getUIBehaviour()))
+        ui->setFocusedEdit(nullptr);
+    edit = std::move(next);
+    if (auto* ui = dynamic_cast<NativeUIBehaviour*>(&engine.getUIBehaviour()))
+        ui->setFocusedEdit(edit.get());
+}
+
 bool Session::open(const File& f) {
     if (f.getParentDirectory().createDirectory().failed()) {
         message = "Cannot create project directory";
@@ -103,11 +111,7 @@ bool Session::open(const File& f) {
     selectedAutomation = {};
     playlist.reset();
     if (edit) edit->getTransport().stop(false, false);
-    if (auto* ui = dynamic_cast<NativeUIBehaviour*>(&engine.getUIBehaviour()))
-        ui->setFocusedEdit(nullptr);
-    edit = std::move(candidate);
-    if (auto* ui = dynamic_cast<NativeUIBehaviour*>(&engine.getUIBehaviour()))
-        ui->setFocusedEdit(edit.get());
+    replaceEdit(std::move(candidate));
     file = f;
     edit->editFileRetriever = [f] { return f; };
     edit->filePathResolver = [f](const String& path) { return f.getParentDirectory().getChildFile(path); };
@@ -123,7 +127,7 @@ bool Session::open(const File& f) {
         edit->getTransport().setLoopRange({ tp(0), tp(8) });
     }
     enableInputs();
-    if (!isUntitled())
+    if (!isUntitled() && !f.isAChildOf(File::getSpecialLocation(File::tempDirectory)))
         engine.getPropertyStorage().getPropertiesFile().setValue("lastProject", f.getFullPathName());
     // Strip any transient spectrum taps that might have been saved while an EQ window was open
     for (auto* p : te::getAllPlugins(*edit, true))

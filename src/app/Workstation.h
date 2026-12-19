@@ -3,6 +3,7 @@
 #include "engine/RenderService.h"
 #include "engine/Session.h"
 #include "platform/Updater.h"
+#include "controllers/KompleteKontrolS49.h"
 #include "ui/panels/BrowserPanel.h"
 #include "ui/panels/InspectorPanel.h"
 #include "ui/panels/Mixer.h"
@@ -103,6 +104,11 @@ private:
         void midiLearnAssignmentChanged(te::MidiLearnState::ChangeType type) override;
     };
     std::unique_ptr<MidiLearnWatcher> midiLearnWatcher;
+    std::unique_ptr<KompleteKontrolS49> niController;
+    uint64_t niSnapshotRev = 0;
+    bool niMixerMode = false;
+    int niPluginIdx = 0;
+    int niParamPage = 0;
     juce::Label title, status, bpmLabel { {}, "BPM" };
     juce::Slider bpm { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
 
@@ -137,6 +143,8 @@ private:
     void showSourceMenu();
     void showRecordMenu();
     void showMidiMappings();
+    void initNiController();
+    void pushControllerSnapshot();
     void pluginMenu(juce::Component* anchor = nullptr);
     void outputMenu();
     void automationMenu(bool retarget = false);

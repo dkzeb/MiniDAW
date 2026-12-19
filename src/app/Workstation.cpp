@@ -22,7 +22,8 @@ Workstation::Workstation(File initial) {
     chooserFolder.createDirectory();
     auto previous = File(s.engine.getPropertyStorage().getPropertiesFile().getValue("lastProject"));
     const bool validPrevious = previous.existsAsFile()
-                            && !previous.getFileNameWithoutExtension().equalsIgnoreCase("Untitled");
+                            && !previous.getFileNameWithoutExtension().equalsIgnoreCase("Untitled")
+                            && !previous.isAChildOf(File::getSpecialLocation(File::tempDirectory));
     auto scratchUntitled = s.engine.getTemporaryFileManager().getTempDirectory()
                                .getNonexistentChildFile("Untitled", {}, false)
                                .getChildFile("Untitled.tracktionedit");
@@ -64,6 +65,7 @@ Workstation::Workstation(File initial) {
     mixer.onChanged = [this] { syncInspector(); };
 
     syncInspector();
+    initNiController();
     setSize(1160, 760);
     startTimer(500);
 
@@ -73,6 +75,8 @@ Workstation::Workstation(File initial) {
 }
 
 Workstation::~Workstation() {
+    if (niController) niController->stopController();
+    niController.reset();
     stopTimer();
     cancelPendingUpdate();
     browser.stopPreview();
@@ -747,6 +751,7 @@ void Workstation::refresh() {
     timeline.syncScrollbars();
     timeline.repaint();
     mixer.updateMeters(jmax(masterL, masterR));
+    pushControllerSnapshot();
     startTimer(t.isPlaying() ? (economy.getToggleState() ? 100 : 50) : 500);
 }
 
@@ -1445,7 +1450,7 @@ void Workstation::offerRecovery() {
             safe->s.edit->state.removeListener(safe.getComponent());
             safe->s.edit->getTransport().stop(false, false);
             safe->s.playlist.reset();
-            safe->s.edit = std::move(candidate);
+            safe->s.replaceEdit(std::move(candidate));
             safe->s.playlist = std::make_unique<PlaylistModel>(*safe->s.edit);
             auto file = safe->s.file;
             safe->s.edit->editFileRetriever = [file] { return file; };
@@ -1453,6 +1458,7 @@ void Workstation::offerRecovery() {
             safe->s.edit->state.addListener(safe.getComponent());
             safe->s.selectedTrack = 0;
             safe->s.enableInputs();
+            safe->s.edit->getParameterControlMappings().loadFromEdit();
             safe->dirty = true;
             safe->syncInspector();
         });
@@ -2129,6 +2135,281 @@ void Workstation::showMidiMappings() {
     o.useNativeTitleBar = true;
     o.resizable = true;
     o.launchAsync();
+}
+
+void Workstation::initNiController() {
+    NiControllerCallbacks cbs;
+    auto safeThis = SafePointer<Workstation>(this);
+
+    cbs.onPlay = [safeThis] { if (safeThis && safeThis->play.onClick) safeThis->play.onClick(); };
+    cbs.onRestart = [safeThis] {
+        if (!safeThis || !safeThis->s.edit) return;
+        safeThis->s.edit->getTransport().setPosition(tp(0));
+        safeThis->s.edit->getTransport().play(false);
+        safeThis->refresh();
+    };
+    cbs.onStop = [safeThis] { if (safeThis && safeThis->stop.onClick) safeThis->stop.onClick(); };
+    cbs.onRecord = [safeThis] { if (safeThis) safeThis->recordNow(); };
+    cbs.onToggleCountIn = [safeThis] {
+        if (!safeThis) return;
+        const auto cur = safeThis->s.countInMode();
+        const auto next = (cur == te::Edit::CountIn::none) ? te::Edit::CountIn::oneBar : te::Edit::CountIn::none;
+        safeThis->s.setCountInMode(next);
+        safeThis->s.message = (next == te::Edit::CountIn::none) ? "Count-in: Off" : "Count-in: 1 Bar";
+        safeThis->refresh();
+    };
+    cbs.onToggleLoop = [safeThis] {
+        if (!safeThis || !safeThis->s.edit) return;
+        auto& tr = safeThis->s.edit->getTransport();
+        tr.looping = !tr.looping;
+        safeThis->refresh();
+    };
+    cbs.onToggleClick = [safeThis] {
+        if (!safeThis || !safeThis->s.edit) return;
+        safeThis->s.edit->clickTrackEnabled = !safeThis->s.edit->clickTrackEnabled;
+        safeThis->refresh();
+    };
+    cbs.onUndo = [safeThis] {
+        if (!safeThis) return;
+        safeThis->windowManager.closeEditors();
+        safeThis->s.undo(false);
+        safeThis->syncInspector();
+    };
+    cbs.onRedo = [safeThis] {
+        if (!safeThis) return;
+        safeThis->windowManager.closeEditors();
+        safeThis->s.undo(true);
+        safeThis->syncInspector();
+    };
+    cbs.onQuantize = [safeThis] {
+        if (!safeThis || !safeThis->s.edit) return;
+        if (auto* mc = dynamic_cast<te::MidiClip*>(safeThis->s.selectedClip.get())) {
+            safeThis->transaction("Quantize MIDI");
+            auto& seq = mc->getSequence();
+            for (auto* note : seq.getNotes()) {
+                const double b = std::round(note->getStartBeat().inBeats() * 4.0) / 4.0;
+                note->setStartAndLength(bp(b), note->getLengthBeats(), &safeThis->s.edit->getUndoManager());
+            }
+            safeThis->s.message = "Quantized MIDI clip to 1/16";
+            safeThis->refresh();
+        }
+    };
+    cbs.onCycleScale = [safeThis] {
+        if (!safeThis || !safeThis->s.edit) return;
+        safeThis->transaction("Change project key");
+        const int next = (safeThis->s.scaleKey() + 1) % 25;
+        safeThis->s.edit->state.setProperty("minidawScale", next, &safeThis->s.edit->getUndoManager());
+        if (auto* editor = safeThis->windowManager.pianoEditor()) editor->refreshScale();
+        safeThis->s.message = "Project key: " + Session::scaleName(next);
+        safeThis->refresh();
+    };
+    cbs.onToggleMidiLearn = [safeThis] {
+        if (!safeThis) return;
+        safeThis->s.setMidiLearnActive(!safeThis->s.isMidiLearnActive());
+        safeThis->refresh();
+    };
+    cbs.onToggleMute = [safeThis] {
+        if (!safeThis) return;
+        if (auto* t = safeThis->s.track()) {
+            safeThis->transaction("Track mute");
+            t->setMute(!t->isMuted(false));
+            safeThis->syncInspector();
+        }
+    };
+    cbs.onToggleSolo = [safeThis] {
+        if (!safeThis) return;
+        if (auto* t = safeThis->s.track()) {
+            safeThis->transaction("Track solo");
+            t->setSolo(!t->isSolo(false));
+            safeThis->syncInspector();
+        }
+    };
+    cbs.onFocusPlaylist = [safeThis] { if (safeThis) safeThis->showArrangement(); };
+    cbs.onOpenStep = [safeThis] { if (safeThis) safeThis->openChannelRack(); };
+    cbs.onOpenPiano = [safeThis] { if (safeThis) safeThis->openPiano(); };
+    cbs.onToggleBrowser = [safeThis] { if (safeThis) safeThis->setBrowserVisible(!safeThis->browserVisible); };
+    cbs.onShowMixerWindow = [safeThis] { if (safeThis) safeThis->showMixer(); };
+    cbs.onSetMixerMode = [safeThis](bool mixerMode) {
+        if (!safeThis) return;
+        safeThis->niMixerMode = mixerMode;
+        safeThis->pushControllerSnapshot();
+    };
+    cbs.onStepTrack = [safeThis](int delta) {
+        if (!safeThis || !safeThis->s.edit) return;
+        auto tracks = te::getAudioTracks(*safeThis->s.edit);
+        if (tracks.isEmpty()) return;
+        safeThis->s.masterSelected = false;
+        safeThis->s.selectedTrack = jlimit(0, tracks.size() - 1, safeThis->s.selectedTrack + delta);
+        safeThis->niPluginIdx = 0;
+        safeThis->niParamPage = 0;
+        safeThis->syncInspector();
+    };
+    cbs.onStepPlugin = [safeThis](int delta) {
+        if (!safeThis) return;
+        safeThis->niPluginIdx = jmax(0, safeThis->niPluginIdx + delta);
+        safeThis->niParamPage = 0;
+        safeThis->pushControllerSnapshot();
+    };
+    cbs.onStepPage = [safeThis](int delta) {
+        if (!safeThis) return;
+        safeThis->niParamPage = jmax(0, safeThis->niParamPage + delta);
+        safeThis->pushControllerSnapshot();
+    };
+    cbs.onEncoderDelta = [safeThis](int encIdx, float deltaNorm) {
+        if (!safeThis || !safeThis->s.edit || encIdx < 0 || encIdx >= 8) return;
+        if (safeThis->niMixerMode) {
+            auto tracks = te::getAudioTracks(*safeThis->s.edit);
+            if (isPositiveAndBelow(encIdx, tracks.size())) {
+                if (auto* vol = tracks[encIdx]->getVolumePlugin()) {
+                    const float nextDb = jlimit(-60.0f, 12.0f, vol->getVolumeDb() + deltaNorm * 72.0f);
+                    vol->setVolumeDb(nextDb);
+                    safeThis->refresh();
+                }
+            }
+            return;
+        }
+        // Plugin mode: adjust parameter at (niParamPage * 8 + encIdx)
+        Array<te::Plugin*> fx;
+        if (safeThis->s.masterSelected) {
+            for (auto* p : safeThis->s.edit->getMasterPluginList().getPlugins())
+                if (p != safeThis->s.edit->getMasterVolumePlugin().get() && p->getPluginType() != "minidawSpectrumTap")
+                    fx.add(p);
+        } else if (auto* t = safeThis->s.track()) {
+            for (auto* p : t->pluginList.getPlugins())
+                if (p != t->getVolumePlugin() && p != t->getLevelMeterPlugin() && p->getPluginType() != "minidawSpectrumTap")
+                    fx.add(p);
+        }
+        if (fx.isEmpty()) {
+            if (auto* t = safeThis->s.track()) {
+                if (auto* vol = t->getVolumePlugin()) {
+                    if (encIdx == 0 && vol->volParam)
+                        vol->volParam->setNormalisedParameter(jlimit(0.0f, 1.0f, vol->volParam->getCurrentNormalisedValue() + deltaNorm), sendNotification);
+                    else if (encIdx == 1 && vol->panParam)
+                        vol->panParam->setNormalisedParameter(jlimit(0.0f, 1.0f, vol->panParam->getCurrentNormalisedValue() + deltaNorm), sendNotification);
+                    safeThis->refresh();
+                }
+            }
+            return;
+        }
+        const int pIdx = jlimit(0, fx.size() - 1, safeThis->niPluginIdx);
+        auto params = fx[pIdx]->getAutomatableParameters();
+        const int idx = safeThis->niParamPage * 8 + encIdx;
+        if (isPositiveAndBelow(idx, params.size())) {
+            auto* p = params[idx];
+            p->setNormalisedParameter(jlimit(0.0f, 1.0f, p->getCurrentNormalisedValue() + deltaNorm), sendNotification);
+            safeThis->pushControllerSnapshot();
+        }
+    };
+
+    niController = std::make_unique<KompleteKontrolS49>(std::move(cbs));
+    niController->startController();
+    pushControllerSnapshot();
+}
+
+void Workstation::pushControllerSnapshot() {
+    if (!niController || !s.edit) return;
+    NiControllerSnapshot snap;
+    snap.revision = ++niSnapshotRev;
+    snap.projectName = s.file.getFileNameWithoutExtension();
+    auto& tr = s.edit->getTransport();
+    snap.playing = tr.isPlaying();
+    snap.recording = tr.isRecording();
+    snap.looping = tr.looping;
+    snap.clickEnabled = s.edit->clickTrackEnabled;
+    snap.midiLearn = s.isMidiLearnActive();
+    snap.bpm = s.edit->tempoSequence.getTempo(0)->getBpm();
+    snap.timeSig = s.edit->tempoSequence.getTimeSigAt(tr.getPosition()).getStringTimeSig();
+    snap.scaleKey = s.scaleKey();
+    snap.scaleName = Session::scaleName(snap.scaleKey);
+
+    const auto bb = s.edit->tempoSequence.toBarsAndBeats(tr.getPosition());
+    snap.positionText = String(bb.bars + 1) + ":" + String(bb.getWholeBeats() + 1) + "." + String((int)(bb.getFractionalBeats().inBeats() * 10.0));
+    snap.meterDb = jmax(masterL, masterR);
+    snap.mixerMode = niMixerMode;
+
+    auto tracks = te::getAudioTracks(*s.edit);
+    snap.trackCount = tracks.size();
+    snap.trackIndex = s.selectedTrack;
+    snap.masterSelected = s.masterSelected;
+
+    if (s.masterSelected) {
+        snap.trackName = "MASTER";
+        snap.trackColour = Palette::accent;
+        if (auto v = s.edit->getMasterVolumePlugin()) {
+            snap.volumeDb = v->getVolumeDb();
+            snap.pan = v->getPan();
+        }
+    } else if (auto* t = s.track()) {
+        snap.trackName = t->getName();
+        snap.trackColour = t->getColour();
+        snap.muted = t->isMuted(false);
+        snap.soloed = t->isSolo(false);
+        for (auto* in : s.edit->getAllInputDevices())
+            if (in->isRecordingEnabled(t->itemID)) { snap.armed = true; break; }
+        if (auto* v = t->getVolumePlugin()) {
+            snap.volumeDb = v->getVolumeDb();
+            snap.pan = v->getPan();
+        }
+    }
+
+    for (int i = 0; i < 8 && i < tracks.size(); ++i) {
+        auto* t = tracks[i];
+        auto& ms = snap.mixerSlots[(size_t)i];
+        ms.valid = true;
+        ms.name = t->getName();
+        ms.colour = t->getColour();
+        ms.muted = t->isMuted(false);
+        ms.soloed = t->isSolo(false);
+        ms.selected = (!s.masterSelected && i == s.selectedTrack);
+        if (auto* v = t->getVolumePlugin()) {
+            ms.volumeDb = v->getVolumeDb();
+            ms.pan = v->getPan();
+        }
+    }
+
+    Array<te::Plugin*> fx;
+    if (s.masterSelected) {
+        for (auto* p : s.edit->getMasterPluginList().getPlugins())
+            if (p != s.edit->getMasterVolumePlugin().get() && p->getPluginType() != "minidawSpectrumTap")
+                fx.add(p);
+    } else if (auto* t = s.track()) {
+        for (auto* p : t->pluginList.getPlugins())
+            if (p != t->getVolumePlugin() && p != t->getLevelMeterPlugin() && p->getPluginType() != "minidawSpectrumTap")
+                fx.add(p);
+    }
+
+    snap.pluginCount = fx.size();
+    if (!fx.isEmpty()) {
+        niPluginIdx = jlimit(0, fx.size() - 1, niPluginIdx);
+        snap.pluginIndex = niPluginIdx;
+        snap.pluginName = fx[niPluginIdx]->getName();
+        auto params = fx[niPluginIdx]->getAutomatableParameters();
+        snap.paramPageCount = jmax(1, (params.size() + 7) / 8);
+        niParamPage = jlimit(0, snap.paramPageCount - 1, niParamPage);
+        snap.paramPage = niParamPage;
+        for (int i = 0; i < 8; ++i) {
+            const int idx = niParamPage * 8 + i;
+            if (!isPositiveAndBelow(idx, params.size())) break;
+            auto* p = params[idx];
+            auto& slot = snap.params[(size_t)i];
+            slot.valid = true;
+            slot.name = p->getParameterName();
+            slot.valueText = p->getCurrentValueAsString();
+            slot.normalised = p->getCurrentNormalisedValue();
+        }
+    } else if (auto* t = s.track()) {
+        snap.pluginName = "Channel Strip";
+        if (auto* v = t->getVolumePlugin()) {
+            if (v->volParam) {
+                snap.params[0] = { "Volume", v->volParam->getCurrentValueAsString(), v->volParam->getCurrentNormalisedValue(), true };
+            }
+            if (v->panParam) {
+                snap.params[1] = { "Pan", v->panParam->getCurrentValueAsString(), v->panParam->getCurrentNormalisedValue(), true };
+            }
+        }
+    }
+
+    niController->updateSnapshot(snap);
 }
 
 void Workstation::handleAsyncUpdate() {

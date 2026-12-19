@@ -1,4 +1,6 @@
 #include "testing/SelfTestRunner.h"
+#include "controllers/KompleteKontrolS49.h"
+#include "controllers/NiDisplayProtocol.h"
 #include "core/MusicTheory.h"
 #include "core/TimeUtils.h"
 #include "core/WindowGeometry.h"
@@ -826,6 +828,35 @@ bool SelfTestRunner::runAll(Session& s, const File& dir) {
                 }
             }
 
+            // NI Display Protocol (Komplete Kontrol S49 MK2 / Maschine MK3 480x272 RGB565)
+            {
+                std::vector<uint16_t> prev((size_t)(NiDisplayProtocol::kWidth * NiDisplayProtocol::kHeight), 0);
+                std::vector<uint16_t> curr = prev;
+                curr[10 * NiDisplayProtocol::kWidth + 5] = NiDisplayProtocol::colourToRgb565(0, 210, 168);
+                auto dirty = NiDisplayProtocol::computeDirtyRect(prev, curr);
+                std::vector<uint8_t> packet;
+                const bool encoded = NiDisplayProtocol::encodeFrame(1, dirty, curr, packet);
+                const bool validHeader = encoded && packet.size() == NiDisplayProtocol::frameByteSize(dirty.w, dirty.h)
+                                      && packet[0] == 0x84 && packet[2] == 1 && packet[3] == 0x60
+                                      && (dirty.x & 1) == 0 && (dirty.w & 1) == 0;
+                ok &= check(validHeader, "NI 480x272 RGB565 display protocol encodes dirty rect with valid header and alignment");
+
+                Image leftImg(Image::ARGB, NiDisplayProtocol::kWidth, NiDisplayProtocol::kHeight, true);
+                Image rightImg(Image::ARGB, NiDisplayProtocol::kWidth, NiDisplayProtocol::kHeight, true);
+                NiControllerSnapshot snap;
+                snap.projectName = "S49Test";
+                snap.trackName = "Synth Lead";
+                snap.bpm = 128.0;
+                snap.params[0] = { "Cutoff", "4.2 kHz", 0.65f, true };
+                KompleteKontrolS49::renderLeftScreen(leftImg, snap, "Komplete Kontrol S49 MK2");
+                KompleteKontrolS49::renderRightScreen(rightImg, snap);
+                std::vector<uint16_t> left565, right565;
+                NiDisplayProtocol::imageToRgb565(leftImg, left565);
+                NiDisplayProtocol::imageToRgb565(rightImg, right565);
+                ok &= check(left565.size() == (size_t)(480 * 272) && right565.size() == (size_t)(480 * 272),
+                            "Komplete Kontrol S49 MK2 dual-screen renderer produces valid 480x272 RGB565 frames");
+            }
+
             const auto savedFile = dir.getChildFile("NamedSong").getChildFile("NamedSong.tracktionedit");
             ok &= check(s.saveAs(savedFile) && !s.isUntitled() && savedFile.existsAsFile(),
                         "saveAs persists untitled session to a named project");
@@ -836,7 +867,7 @@ bool SelfTestRunner::runAll(Session& s, const File& dir) {
     s.selectedClip = nullptr;
     s.selectedAutomation = {};
     s.playlist.reset();
-    s.edit.reset();
+    s.replaceEdit(nullptr);
     dm.deviceManager.closeAudioDevice();
     dm.removeHostedAudioDeviceInterface();
     return ok;
