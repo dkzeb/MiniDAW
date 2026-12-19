@@ -1,4 +1,7 @@
 #include "platform/Updater.h"
+#if JUCE_LINUX
+#include <unistd.h>
+#endif
 
 namespace minidaw {
 
@@ -40,11 +43,13 @@ void Updater::launchUpdate(const juce::String& tag, std::function<void(const juc
         auto sibling = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getSiblingFile("minidaw-update");
         if (sibling.existsAsFile()) cmd = sibling.getFullPathName();
     }
+    const auto pid = juce::String((int)getpid());
     const char* terms[] {"konsole", "alacritty", "kitty", "wezterm", "xfce4-terminal", "gnome-terminal", "xterm"};
     for (const char* term : terms) {
         juce::ChildProcess probe;
         if (probe.start(juce::StringArray{"which", term}) && probe.waitForProcessToFinish(1000) && probe.getExitCode() == 0) {
-            juce::String shellCmd = cmd + " --version " + tag + "; echo; read -r -p 'Press Enter to close...' _";
+            juce::String shellCmd = cmd + " --version " + tag + " --wait-pid " + pid + " --relaunch"
+                + " || { echo; read -r -p 'Update failed. Press Enter to close...' _; }";
             juce::ChildProcess launcher;
             juce::StringArray args;
             if (juce::String(term) == "gnome-terminal")
@@ -54,7 +59,8 @@ void Updater::launchUpdate(const juce::String& tag, std::function<void(const juc
             else
                 args = {term, "-e", "bash", "-lc", shellCmd};
             if (launcher.start(args)) {
-                if (statusMessage) statusMessage("Updater launched in " + juce::String(term));
+                if (statusMessage) statusMessage("Closing MiniDAW to install update...");
+                juce::JUCEApplication::getInstance()->systemRequestedQuit();
                 return;
             }
         }

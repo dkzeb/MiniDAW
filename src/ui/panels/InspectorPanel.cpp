@@ -494,6 +494,18 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
             if (auto* v = t->getVolumePlugin()) v->setPan((float)pan.getValue());
         }
     };
+    gain.addMouseListener(midiLearnListeners.add(new MidiLearnMouseListener(
+        [this]() -> te::AutomatableParameter::Ptr {
+            if (s.masterSelected && s.edit) { if (auto v = s.edit->getMasterVolumePlugin()) return v->volParam; }
+            else if (auto* t = s.track()) { if (auto* v = t->getVolumePlugin()) return v->volParam; }
+            return nullptr;
+        })), false);
+    pan.addMouseListener(midiLearnListeners.add(new MidiLearnMouseListener(
+        [this]() -> te::AutomatableParameter::Ptr {
+            if (s.masterSelected && s.edit) { if (auto v = s.edit->getMasterVolumePlugin()) return v->panParam; }
+            else if (auto* t = s.track()) { if (auto* v = t->getVolumePlugin()) return v->panParam; }
+            return nullptr;
+        })), false);
 
     trackName.onReturnKey = [this] {
         if (auto* t = s.track()) {

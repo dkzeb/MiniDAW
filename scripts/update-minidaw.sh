@@ -5,6 +5,9 @@ REPO="${MINIDAW_REPO:-dkzeb/MiniDAW}"
 CHECK_ONLY=0
 FORCE=0
 TARGET_TAG=""
+WAIT_PID=""
+RELAUNCH=0
+NO_RELAUNCH=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -12,12 +15,16 @@ while [[ $# -gt 0 ]]; do
         --force) FORCE=1; shift ;;
         --repo) REPO="${2:?Missing repo argument}"; shift 2 ;;
         --version) TARGET_TAG="${2:?Missing version argument}"; shift 2 ;;
+        --wait-pid) WAIT_PID="${2:?Missing PID argument}"; shift 2 ;;
+        --relaunch) RELAUNCH=1; shift ;;
+        --no-relaunch) NO_RELAUNCH=1; shift ;;
         -h|--help)
             cat <<'EOF'
-Usage: update-minidaw.sh [--check] [--force] [--version vX.Y.Z] [--repo owner/name]
+Usage: update-minidaw.sh [--check] [--force] [--version vX.Y.Z] [--repo owner/name] [--wait-pid PID] [--relaunch] [--no-relaunch]
 
 Fetches the latest MiniDAW Arch/CachyOS package from GitHub Releases,
-verifies SHA256SUMS, and installs it with pacman.
+verifies SHA256SUMS, closes running MiniDAW instances during installation,
+installs only the minidaw package with pacman, and relaunches MiniDAW if it was running.
 EOF
             exit 0
             ;;
@@ -96,4 +103,58 @@ if [[ -z "$pkg_file" ]]; then
     exit 1
 fi
 
-sudo pacman -U "$pkg_file"
+was_running=0
+if [[ -n "$WAIT_PID" ]]; then
+    was_running=1
+    printf 'Waiting for MiniDAW (PID %s) to close...\n' "$WAIT_PID"
+    for ((i = 0; i < 50; ++i)); do
+        kill -0 "$WAIT_PID" 2>/dev/null || break
+        sleep 0.2
+    done
+    if kill -0 "$WAIT_PID" 2>/dev/null; then
+        kill -TERM "$WAIT_PID" 2>/dev/null || true
+        for ((i = 0; i < 50; ++i)); do
+            kill -0 "$WAIT_PID" 2>/dev/null || break
+            sleep 0.2
+        done
+    fi
+fi
+
+if command -v pgrep >/dev/null 2>&1; then
+    mapfile -t running_pids < <(pgrep -u "$(id -u)" -x MiniDAW 2>/dev/null || true)
+    if [[ ${#running_pids[@]} -gt 0 ]]; then
+        was_running=1
+        printf 'Closing running MiniDAW instance(s): %s\n' "${running_pids[*]}"
+        kill -TERM "${running_pids[@]}" 2>/dev/null || true
+        for ((i = 0; i < 50; ++i)); do
+            pgrep -u "$(id -u)" -x MiniDAW >/dev/null 2>&1 || break
+            sleep 0.2
+        done
+    fi
+fi
+
+# Only install the minidaw package itself; never upgrade other system packages.
+mapfile -t pkg_deps < <(LC_ALL=C pacman -Qpi "$pkg_file" 2>/dev/null \
+    | awk -F': ' '/^Depends On/{print $2}' | tr ' ' '\n' | grep -v '^None$' | grep -v '^$' || true)
+
+if [[ ${#pkg_deps[@]} -eq 0 ]] || pacman -T "${pkg_deps[@]}" >/dev/null 2>&1; then
+    sudo pacman -U --noconfirm --nodeps "$pkg_file"
+else
+    sudo pacman -U --needed "$pkg_file"
+fi
+
+if [[ "$NO_RELAUNCH" -eq 0 && ( "$RELAUNCH" -eq 1 || "$was_running" -eq 1 ) ]]; then
+    minidaw_bin="/usr/bin/MiniDAW"
+    if [[ ! -x "$minidaw_bin" ]]; then
+        minidaw_bin="$(command -v MiniDAW || true)"
+    fi
+    if [[ -n "$minidaw_bin" && -x "$minidaw_bin" ]]; then
+        printf 'Relaunching %s...\n' "$minidaw_bin"
+        if command -v setsid >/dev/null 2>&1; then
+            setsid -f "$minidaw_bin" >/dev/null 2>&1 < /dev/null
+        else
+            nohup "$minidaw_bin" >/dev/null 2>&1 < /dev/null &
+            disown 2>/dev/null || true
+        fi
+    fi
+fi

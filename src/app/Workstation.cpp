@@ -5,6 +5,7 @@
 #include "core/TimeUtils.h"
 #include "engine/PresetManager.h"
 #include "ui/editors/PianoEditor.h"
+#include "ui/panels/MidiMappingsPanel.h"
 #include "ui/panels/SourceRack.h"
 #include "ui/theme/Theme.h"
 
@@ -35,7 +36,7 @@ Workstation::Workstation(File initial) {
 
     for (auto* c : std::initializer_list<Component*>{
             &play, &stop, &record, &rewind, &undoBtn, &redoBtn, &settingsBtn, &linkBtn,
-            &timeSigBtn, &keySigBtn, &loop, &click, &economy, &title, &clock, &bpm, &bpmLabel,
+            &timeSigBtn, &keySigBtn, &loop, &click, &economy, &midiLearnBtn, &title, &clock, &bpm, &bpmLabel,
             &arrangementButton, &mixerButton, &pianoButton, &rackButton, &patternButton, &browserBtn, &inspectorBtn, &arrangement })
         addAndMakeVisible(c);
 
@@ -178,6 +179,9 @@ void Workstation::wireTransport() {
     tools.changed = [this] { timeline.repaint(); };
     economy.setToggleState(true, dontSendNotification);
     economy.onClick = [this] { refresh(); };
+    midiLearnBtn.setTooltip("MIDI Learn mode (Ctrl+M): move any control, then turn a MIDI knob");
+    midiLearnBtn.onClick = [this] { s.setMidiLearnActive(midiLearnBtn.getToggleState()); refresh(); };
+    midiLearnWatcher = std::make_unique<MidiLearnWatcher>(*this, s.engine.getMidiLearnState());
     bpm.setTextBoxStyle(Slider::TextBoxLeft, false, 48, 24);
     bpm.setIncDecButtonsMode(Slider::incDecButtonsDraggable_Vertical);
     bpm.setRange(30.0, 300.0, 1.0);
@@ -540,7 +544,7 @@ void Workstation::resized() {
     const int g5x = 712;
     const int g5r = getWidth() - 16;
     const int mx = g5x + 16;
-    const int mw = jlimit(48, 130, (g5r - 310) - 10 - mx);
+    const int mw = jlimit(48, 120, (g5r - 360) - 10 - mx);
     int vx = mx + mw + 12;
     arrangementButton.setBounds(vx, 43, 26, 28); vx += 29;
     pianoButton.setBounds(vx, 43, 26, 28); vx += 29;
@@ -552,6 +556,7 @@ void Workstation::resized() {
 
     settingsBtn.setBounds(g5r - 26, 43, 26, 28);
     economy.setBounds(g5r - 73, 43, 44, 28);
+    midiLearnBtn.setBounds(g5r - 125, 43, 49, 28);
 
     arrangement.setBounds(getLocalBounds().withTrimmedTop(88));
 }
@@ -619,6 +624,7 @@ bool Workstation::keyPressed(const KeyPress& k) {
     if (isCmd('v', 22)) { pasteClip(); return true; }
     if (isCmd('d', 4)) { duplicateClip(); return true; }
     if (isCmd('a', 1)) { timeline.selectAll(); refresh(); return true; }
+    if (isCmd('m', 13)) { s.setMidiLearnActive(!s.isMidiLearnActive()); refresh(); return true; }
     if (k.getKeyCode() == KeyPress::deleteKey || k.getKeyCode() == KeyPress::backspaceKey) { deleteClip(); return true; }
     if (isCmd('z', 26)) {
         windowManager.closeEditors();
@@ -722,6 +728,7 @@ void Workstation::refresh() {
     record.setButtonText({});
     loop.setToggleState(t.looping, dontSendNotification);
     click.setToggleState(s.edit->clickTrackEnabled, dontSendNotification);
+    midiLearnBtn.setToggleState(s.isMidiLearnActive(), dontSendNotification);
     auto seconds = t.getPosition().inSeconds();
     if (t.isPlaying() && seconds > timeline.xToTime(timeline.getWidth() - 20)) timeline.offset = seconds;
     if (t.isPlaying() && seconds < timeline.offset) timeline.offset = seconds;
@@ -863,6 +870,13 @@ void Workstation::present(PopupMenu menu, Component* anchor) {
                 safe->s.message = safe->s.punchInOut() ? "Punch In/Out enabled on loop region" : "Punch In/Out disabled";
                 safe->refresh();
                 return;
+            case cmdToggleMidiLearn:
+                safe->s.setMidiLearnActive(!safe->s.isMidiLearnActive());
+                safe->refresh();
+                return;
+            case cmdMidiMappings:
+                safe->showMidiMappings();
+                return;
             default: break;
         }
         if (id >= cmdTimeStretchBase && id < cmdTimeStretchEnd) {
@@ -990,6 +1004,10 @@ void Workstation::showCategory(int category, Component* anchor) {
         recMenu.addSeparator();
         recMenu.addItem(cmdTogglePunch, "Punch In/Out on Loop Region", true, s.punchInOut());
         menu.addSubMenu("Recording", recMenu);
+        menu.addSeparator();
+        menu.addItem(cmdToggleMidiLearn, "MIDI Learn mode    Ctrl+M", true, s.isMidiLearnActive());
+        menu.addItem(cmdMidiMappings, "MIDI Mappings...");
+        menu.addSeparator();
         menu.addItem(cmdToggleMonoInputs, "Mono audio inputs", true, s.monoAudioInputs());
     } else if (category == 6) {
         menu.addItem(cmdUserGuide, "User Guide / Manual...");
@@ -2049,7 +2067,8 @@ void Workstation::timerCallback() {
             if (in->isRecordingEnabled(tr->itemID)) { armed = true; break; }
     const bool playingOrRec = t.isPlaying() || t.isRecording();
     const bool active = playingOrRec || armed;
-    const bool needLiveEngine = active || !economy.getToggleState() || windowManager.isPianoVisible() || renderService.isRendering();
+    const bool needLiveEngine = active || !economy.getToggleState() || windowManager.isPianoVisible()
+                             || renderService.isRendering() || s.isMidiLearnActive();
     if (s.edit->playInStopEnabled != needLiveEngine)
         s.edit->playInStopEnabled = needLiveEngine;
     if (!needLiveEngine && t.isPlayContextActive())
@@ -2079,6 +2098,36 @@ void Workstation::timerCallback() {
 void Workstation::stateChanged() {
     dirty = true;
     triggerAsyncUpdate();
+}
+
+void Workstation::MidiLearnWatcher::midiLearnStatusChanged(bool active) {
+    owner.midiLearnBtn.setToggleState(active, dontSendNotification);
+    owner.refresh();
+}
+
+void Workstation::MidiLearnWatcher::midiLearnAssignmentChanged(te::MidiLearnState::ChangeType type) {
+    if (type == te::MidiLearnState::added && owner.s.edit) {
+        auto& pcm = owner.s.edit->getParameterControlMappings();
+        if (pcm.getNumControllerIDs() > 0) {
+            auto text = pcm.getTextForRow(pcm.getNumControllerIDs() - 1);
+            owner.s.message = "MIDI Learn: Mapped " + text.first + " -> " + text.second;
+        }
+        owner.dirty = true;
+    }
+    owner.refresh();
+}
+
+void Workstation::showMidiMappings() {
+    DialogWindow::LaunchOptions o;
+    o.content.setOwned(new MidiMappingsPanel(s, [safe = SafePointer<Workstation>(this)] {
+        if (safe) { safe->dirty = true; safe->refresh(); }
+    }));
+    o.dialogTitle = "MIDI Mappings";
+    o.dialogBackgroundColour = Palette::panel;
+    o.escapeKeyTriggersCloseButton = true;
+    o.useNativeTitleBar = true;
+    o.resizable = true;
+    o.launchAsync();
 }
 
 void Workstation::handleAsyncUpdate() {

@@ -35,6 +35,8 @@ ParameterPanel::ParameterPanel(te::Plugin::Ptr p) : plugin(p) {
         slider->textFromValueFunction = [param](double v) { return param->valueToString((float)v); };
         slider->onDragStart = [param] { param->getEdit().getUndoManager().beginNewTransaction("Plugin parameter"); };
         slider->onValueChange = [param, slider] { param->setParameter((float)slider->getValue(), sendNotification); };
+        slider->addMouseListener(midiLearnListeners.add(new MidiLearnMouseListener(
+            [pPtr = te::AutomatableParameter::Ptr(param)]() { return pPtr; })), false);
         addAndMakeVisible(slider);
     }
     setSize(600, jmax(100, labels.size() * 32));

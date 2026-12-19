@@ -83,6 +83,8 @@ enum CommandId : int {
     cmdCountIn1Bar = 1315,
     cmdCountIn2Bar = 1316,
     cmdTogglePunch = 1317,
+    cmdToggleMidiLearn = 1318,
+    cmdMidiMappings = 1319,
 
     // Time-stretch mode range [1400, 1420) for selection, [1420, 1440) for all clips
     cmdTimeStretchBase = 1400,

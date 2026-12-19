@@ -95,7 +95,14 @@ private:
     te::LevelMeasurer::Client masterClient;
     float masterL = -100.0f, masterR = -100.0f;
     TransportDisplay clock { s };
-    juce::ToggleButton loop { "Loop" }, click { "Click" }, snap { "Snap" }, stretch { "Stretch" }, economy { "Eco" };
+    juce::ToggleButton loop { "Loop" }, click { "Click" }, snap { "Snap" }, stretch { "Stretch" }, economy { "Eco" }, midiLearnBtn { "MIDI" };
+    struct MidiLearnWatcher : te::MidiLearnState::Listener {
+        Workstation& owner;
+        MidiLearnWatcher(Workstation& w, te::MidiLearnState& st) : Listener(st), owner(w) {}
+        void midiLearnStatusChanged(bool active) override;
+        void midiLearnAssignmentChanged(te::MidiLearnState::ChangeType type) override;
+    };
+    std::unique_ptr<MidiLearnWatcher> midiLearnWatcher;
     juce::Label title, status, bpmLabel { {}, "BPM" };
     juce::Slider bpm { juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft };
 
@@ -129,6 +136,7 @@ private:
     void showLaneMenu();
     void showSourceMenu();
     void showRecordMenu();
+    void showMidiMappings();
     void pluginMenu(juce::Component* anchor = nullptr);
     void outputMenu();
     void automationMenu(bool retarget = false);

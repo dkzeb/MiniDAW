@@ -780,6 +780,52 @@ bool SelfTestRunner::runAll(Session& s, const File& dir) {
                 }
             }
 
+            // MIDI Learn: focused edit, CC learn binding, live CC control, persistence & clear
+            {
+                auto* focused = s.engine.getUIBehaviour().getCurrentlyFocusedEdit();
+                ok &= check(focused == s.edit.get(),
+                            "UIBehaviour reports active Session edit for MIDI Learn routing");
+
+                const int mappedTrackIdx = s.selectedTrack;
+                auto* tr = s.track();
+                auto* vol = tr ? tr->getVolumePlugin() : nullptr;
+                auto volParam = vol ? vol->volParam : te::AutomatableParameter::Ptr{};
+                if (volParam) {
+                    s.startMidiLearnForParameter(volParam);
+                    auto& pcm = s.edit->getParameterControlMappings();
+                    pcm.sendChange(74, 0.5f, 1);
+                    MessageManager::getInstance()->runDispatchLoopUntil(50);
+                    s.setMidiLearnActive(false);
+
+                    int ch = -1, cc = -1;
+                    const bool mapped = pcm.getParameterMapping(*volParam, ch, cc) && cc == 74 && ch == 1;
+                    const float before = volParam->getCurrentNormalisedValue();
+                    pcm.sendChange(74, 0.25f, 1);
+                    const float after = volParam->getCurrentNormalisedValue();
+                    ok &= check(mapped && std::abs(after - 0.25f) < 0.02f && std::abs(after - before) > 0.05f,
+                                "MIDI Learn binds CC 74 Ch 1 to track volume and live CC moves parameter");
+
+                    const auto learnFile = dir.getChildFile("MidiLearnTest").getChildFile("MidiLearnTest.tracktionedit");
+                    const bool savedLearn = s.saveAs(learnFile) && s.open(learnFile);
+                    s.selectedTrack = mappedTrackIdx;
+                    auto* reloadedTr = s.track();
+                    auto* reloadedVol = reloadedTr ? reloadedTr->getVolumePlugin() : nullptr;
+                    int rCh = -1, rCc = -1;
+                    const bool persisted = savedLearn && reloadedVol && reloadedVol->volParam
+                                        && s.edit->getParameterControlMappings().getParameterMapping(*reloadedVol->volParam, rCh, rCc)
+                                        && rCc == 74 && rCh == 1;
+                    ok &= check(persisted, "MIDI Learn mapping survives project save and reload");
+
+                    if (reloadedVol && reloadedVol->volParam) {
+                        s.clearMidiMapping(*reloadedVol->volParam);
+                        ok &= check(s.midiMappingLabel(*reloadedVol->volParam).isEmpty(),
+                                    "clearMidiMapping removes parameter CC binding");
+                    }
+                    // Re-open untitled so saveAs test below remains valid
+                    s.open(untitledFile);
+                }
+            }
+
             const auto savedFile = dir.getChildFile("NamedSong").getChildFile("NamedSong.tracktionedit");
             ok &= check(s.saveAs(savedFile) && !s.isUntitled() && savedFile.existsAsFile(),
                         "saveAs persists untitled session to a named project");

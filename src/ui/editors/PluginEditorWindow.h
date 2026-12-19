@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ui/panels/MidiMappingsPanel.h"
 #include <JuceHeader.h>
 #include <tracktion_engine/tracktion_engine.h>
 #include <memory>
@@ -26,6 +27,7 @@ public:
 
 private:
     te::Plugin::Ptr plugin;
+    juce::OwnedArray<MidiLearnMouseListener> midiLearnListeners;
     juce::OwnedArray<juce::Label> labels;
     juce::OwnedArray<juce::Slider> sliders;
 };

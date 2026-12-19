@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ui/panels/MidiMappingsPanel.h"
 #include <JuceHeader.h>
 #include <tracktion_engine/tracktion_engine.h>
 #include <functional>
@@ -38,6 +39,7 @@ private:
     te::VolumeAndPanPlugin::Ptr volume;
     juce::ReferenceCountedObjectPtr<te::LevelMeterPlugin> meter;
     te::LevelMeasurer::Client meterClient;
+    juce::OwnedArray<MidiLearnMouseListener> midiLearnListeners;
     juce::Label name;
     juce::Label routeLabel;
     juce::Slider fader { juce::Slider::LinearVertical, juce::Slider::TextBoxBelow };
