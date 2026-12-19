@@ -1950,8 +1950,15 @@ void Workstation::audioSettings() {
     o.dialogBackgroundColour = Palette::panel;
     o.useNativeTitleBar = true;
     o.resizable = true;
-    o.launchAsync();
-    s.message = "After changing devices, reselect the track input if needed";
+    if (auto* dw = o.create()) {
+        dw->setVisible(true);
+        dw->enterModalState(false, ModalCallbackFunction::create([safe = SafePointer<Workstation>(this)](int) {
+            if (!safe) return;
+            safe->s.enableInputs();
+            safe->syncInspector();
+        }), true);
+    }
+    s.message = "Audio / MIDI device settings opened";
 }
 
 void Workstation::scanPlugins() {
@@ -2067,13 +2074,7 @@ void Workstation::timerCallback() {
             if (in->isRecordingEnabled(tr->itemID)) { armed = true; break; }
     const bool playingOrRec = t.isPlaying() || t.isRecording();
     const bool active = playingOrRec || armed;
-    const bool needLiveEngine = active || !economy.getToggleState() || windowManager.isPianoVisible()
-                             || renderService.isRendering() || s.isMidiLearnActive();
-    if (s.edit->playInStopEnabled != needLiveEngine)
-        s.edit->playInStopEnabled = needLiveEngine;
-    if (!needLiveEngine && t.isPlayContextActive())
-        t.freePlaybackContext();
-    else if (needLiveEngine && !t.isPlayContextActive() && !renderService.isRendering())
+    if (!t.isPlayContextActive() && !renderService.isRendering())
         t.ensureContextAllocated();
 
     if (playingOrRec) {

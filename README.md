@@ -4,7 +4,7 @@ A lightweight, native Linux DAW written in C++20 for **CachyOS** and low-power o
 
 MiniDAW focuses on reliable recording, bounded memory usage, and meeting audio callback deadlines rather than heavy visual effects.
 
-**Status: development alpha (`v0.6.1`).** Native Arch/CachyOS packages (`minidaw`) and Windows x64 portable builds (`MiniDAW-windows-x64.zip`) are published via GitHub Releases with a built-in Linux updater (`minidaw-update`, which updates only `minidaw` and automatically closes/relaunches MiniDAW). Audio/UI acceptance has been verified on a second CachyOS machine (`i7-3770`), while physical MIDI hardware testing remains open.
+**Status: development alpha (`v0.6.2`).** Native Arch/CachyOS packages (`minidaw`) and Windows x64 portable builds (`MiniDAW-windows-x64.zip`) are published via GitHub Releases with a built-in Linux updater (`minidaw-update`, which updates only `minidaw` and automatically closes/relaunches MiniDAW). Audio/UI acceptance has been verified on a second CachyOS machine (`i7-3770`), while physical MIDI hardware testing remains open.
 
 ## Installation & Updates (Arch / CachyOS)
 
