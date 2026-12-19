@@ -47,12 +47,16 @@ ChannelStrip::ChannelStrip(te::AudioTrack* t, te::VolumeAndPanPlugin::Ptr v,
     fader.setValue(v ? v->getVolumeDb() : 0.0, dontSendNotification);
     fader.onDragStart = [this] { if (volume) volume->edit.getUndoManager().beginNewTransaction("Mixer fader"); };
     fader.onValueChange = [this] { if (volume) volume->setVolumeDb((float)fader.getValue()); };
+    fader.addMouseListener(midiLearnListeners.add(new MidiLearnMouseListener(
+        [vol = volume]() -> te::AutomatableParameter::Ptr { return vol ? vol->volParam : nullptr; })), false);
 
     pan.setRange(-1, 1, .01);
     pan.setDoubleClickReturnValue(true, 0.0);
     pan.setValue(v ? v->getPan() : 0.0, dontSendNotification);
     pan.onValueChange = [this] { if (volume) volume->setPan((float)pan.getValue()); };
-    pan.setTooltip("Channel pan (double-click to center)");
+    pan.setTooltip("Channel pan (double-click to center, right-click for MIDI Learn)");
+    pan.addMouseListener(midiLearnListeners.add(new MidiLearnMouseListener(
+        [vol = volume]() -> te::AutomatableParameter::Ptr { return vol ? vol->panParam : nullptr; })), false);
 
     select.onClick = [this] { if (auto fn = onSelected) fn(); };
     select.setEnabled(true); // Master is selectable for Master inserts too
@@ -83,6 +87,8 @@ ChannelStrip::ChannelStrip(te::AudioTrack* t, te::VolumeAndPanPlugin::Ptr v,
                 k->setTooltip("Send to " + lbl + ": " + String(k->getValue(), 1) + " dB");
             }
         };
+        k->addMouseListener(midiLearnListeners.add(new MidiLearnMouseListener(
+            [plug]() -> te::AutomatableParameter::Ptr { return plug ? plug->gain : nullptr; })), false);
         addAndMakeVisible(k);
     }
     if (meter) meter->measurer.addClient(meterClient);

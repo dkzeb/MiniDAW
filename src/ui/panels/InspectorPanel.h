@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/panels/ClipWaveformPreview.h"
+#include "ui/panels/MidiMappingsPanel.h"
 
 #include <JuceHeader.h>
 #include <tracktion_engine/tracktion_engine.h>
@@ -145,6 +146,7 @@ private:
     juce::TextButton objDeleteBtn { "Delete" };
 
     // Track / Channel controls
+    juce::OwnedArray<MidiLearnMouseListener> midiLearnListeners;
     juce::Label trackTitle;
     juce::Label gainLabel { {}, "GAIN" };
     juce::Label panLabel { {}, "PAN" };

@@ -76,6 +76,12 @@ Session::Session(bool offline)
     engine.getPluginManager().setUsesSeparateProcessForScanning(true);
 }
 
+Session::~Session() {
+    engine.getMidiLearnState().setActive(false);
+    if (auto* ui = dynamic_cast<NativeUIBehaviour*>(&engine.getUIBehaviour()))
+        ui->setFocusedEdit(nullptr);
+}
+
 te::AudioTrack* Session::track() const {
     if (!edit) return nullptr;
     auto tracks = te::getAudioTracks(*edit);
@@ -97,7 +103,11 @@ bool Session::open(const File& f) {
     selectedAutomation = {};
     playlist.reset();
     if (edit) edit->getTransport().stop(false, false);
+    if (auto* ui = dynamic_cast<NativeUIBehaviour*>(&engine.getUIBehaviour()))
+        ui->setFocusedEdit(nullptr);
     edit = std::move(candidate);
+    if (auto* ui = dynamic_cast<NativeUIBehaviour*>(&engine.getUIBehaviour()))
+        ui->setFocusedEdit(edit.get());
     file = f;
     edit->editFileRetriever = [f] { return f; };
     edit->filePathResolver = [f](const String& path) { return f.getParentDirectory().getChildFile(path); };
@@ -122,6 +132,7 @@ bool Session::open(const File& f) {
     playlist->ensureMediaLanes(nullptr);
     playlist->applyLaneMutes();
     playlist->compileAutomation();
+    edit->getParameterControlMappings().loadFromEdit();
     message = file.getFileNameWithoutExtension();
     return true;
 }
@@ -645,6 +656,7 @@ bool Session::save() {
         playlist->applyLaneMutes();
         playlist->compileAutomation();
     }
+    edit->getParameterControlMappings().saveToEdit();
     edit->flushState();
     TemporaryFile temporary(file);
     auto xml = edit->state.createXml();
@@ -807,6 +819,50 @@ void Session::undo(bool redo) {
         playlist->invalidateAutomation();
         playlist->compileAutomation();
     }
+}
+
+bool Session::isMidiLearnActive() const {
+    return const_cast<te::Engine&>(engine).getMidiLearnState().isActive();
+}
+
+void Session::setMidiLearnActive(bool active) {
+    engine.getMidiLearnState().setActive(active);
+    if (active)
+        message = "MIDI Learn ON: move any control, then turn a MIDI knob";
+    else if (message.startsWith("MIDI Learn"))
+        message = "MIDI Learn OFF";
+}
+
+void Session::startMidiLearnForParameter(te::AutomatableParameter::Ptr param) {
+    if (!edit || !param) return;
+    engine.getMidiLearnState().setActive(true);
+    edit->getParameterChangeHandler().parameterChanged(*param, false);
+    message = "MIDI Learn: turn a MIDI knob to map -> " + param->getFullName();
+}
+
+void Session::clearMidiMapping(te::AutomatableParameter& param) {
+    if (!edit) return;
+    if (edit->getParameterControlMappings().removeParameterMapping(param)) {
+        engine.getMidiLearnState().assignmentChanged(te::MidiLearnState::removed);
+        message = "Cleared MIDI mapping for " + param.getFullName();
+    }
+}
+
+void Session::clearAllMidiMappings() {
+    if (!edit) return;
+    auto& pcm = edit->getParameterControlMappings();
+    while (pcm.getNumControllerIDs() > 0)
+        pcm.removeMapping(pcm.getNumControllerIDs() - 1);
+    engine.getMidiLearnState().assignmentChanged(te::MidiLearnState::removed);
+    message = "Cleared all MIDI mappings";
+}
+
+String Session::midiMappingLabel(te::AutomatableParameter& param) const {
+    if (!edit) return {};
+    int ch = -1, cc = -1;
+    if (edit->getParameterControlMappings().getParameterMapping(param, ch, cc))
+        return "CC " + String(cc) + " (Ch " + String(ch) + ")";
+    return {};
 }
 
 } // namespace minidaw

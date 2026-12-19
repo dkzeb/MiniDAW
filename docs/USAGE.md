@@ -104,7 +104,7 @@ Efter build: `cd packaging && makepkg`. Det er en lokal checkout-opskrift; den e
 
 ## Resterende arbejde
 
-Denne udgave er en udviklings-alpha. Fysisk interface, MIDI-keyboard, loopback-latenstid, pluginvinduer på flere desktops og lange sessions på legacy-hardware kræver mere afprøvning. Comping/take-browser, fuld automation-tegning, MIDI-learn-UI, stemeksport, CLAP og sandboxing af plugins under afspilning er ikke færdige funktioner.
+Denne udgave er en udviklings-alpha. Fysisk interface, MIDI-keyboard, loopback-latenstid, pluginvinduer på flere desktops og lange sessions på legacy-hardware kræver mere afprøvning. **MIDI Learn** er tilgængelig via `MIDI`-knappen (`Ctrl+M`), højreklik på Mixer/Inspector/plugin-knapper samt **Options → MIDI Mappings...** (gemmes i projektfilen). Comping/quick-swipe, inline automation-tegning på playlisten, CLAP og sandboxing af plugins under afspilning er endnu ikke færdige funktioner.
 
 ## Factory sounds, MIDI CC og clock
 

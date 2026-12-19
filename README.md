@@ -4,7 +4,7 @@ A lightweight, native Linux DAW written in C++20 for **CachyOS** and low-power o
 
 MiniDAW focuses on reliable recording, bounded memory usage, and meeting audio callback deadlines rather than heavy visual effects.
 
-**Status: development alpha (`v0.6.0`).** Native Arch/CachyOS packages (`minidaw`) and Windows x64 portable builds (`MiniDAW-windows-x64.zip`) are published via GitHub Releases with a built-in Linux updater (`minidaw-update`). Audio/UI acceptance has been verified on a second CachyOS machine, while physical MIDI hardware testing and extended legacy-hardware benchmarks remain open.
+**Status: development alpha (`v0.6.1`).** Native Arch/CachyOS packages (`minidaw`) and Windows x64 portable builds (`MiniDAW-windows-x64.zip`) are published via GitHub Releases with a built-in Linux updater (`minidaw-update`, which updates only `minidaw` and automatically closes/relaunches MiniDAW). Audio/UI acceptance has been verified on a second CachyOS machine (`i7-3770`), while physical MIDI hardware testing remains open.
 
 ## Installation & Updates (Arch / CachyOS)
 
@@ -33,14 +33,15 @@ Build from source (requires CMake, Ninja, Python, `rubberband`, `alsa-lib`, `fre
 - **FL-Style 3-Zone Docked Mixer (`F9`)**: Master pinned on the left (with clickable Master bus inserts in Inspector), 4 empty default channels (unassigned sources route direct to Master), left/center/right strip docking, channel grouping, compact rotary Send-knobs on strips with active `AuxSend`s, output routing, freeze/thaw, and always-on-top window toggle.
 - **Plugins & Browser**: Built-in instruments/effects plus VST3 and LV2 hosting with **out-of-process child-process plugin scanning** (`--scan-plugin-file`, 10 s timeout, automatic blacklisting on crash/hang). Local Sounds browser with favorites, factory loops/presets, and tempo-matched audio preview.
 - **Project & Safety**: Unified `ValueTree` undo/redo with named history, `Untitled` overwrite protection, project save/backup, autosave/recovery (skips `Untitled` sessions), and stereo WAV, per-track stem WAV, and MIDI export.
+- **MIDI Learn & Hardware CC Mapping**: Global `MIDI` Learn toggle (`Ctrl+M` or **Options → MIDI Learn mode**), right-click **MIDI Learn... / Clear MIDI Mapping** on Mixer faders/pan/send-knobs, Inspector gain/pan, and plugin parameter sliders, plus an **Options → MIDI Mappings...** manager with automatic project save/reload persistence.
 - **Lightweight & Compatible**: Baseline `x86-64` build (`-march=x86-64 -mtune=generic`) without AVX/AVX2 requirements, Eco mode (detaches idle audio playback context when stopped and lowers UI update rate), and cached waveform peaks.
 
 ## Testing & Known Limits
 
-- `./scripts/test.sh` runs **97** automated engine checks (hosted audio/MIDI recording, count-in/punch, Master bus inserts, out-of-process plugin scanner CLI, nondestructive editing, LV2 parameter persistence, automation rendering, factory presets/loops, timeline loop region, multi-clip copy/paste/duplicate, Piano Roll note copy/paste/duplicate, generic Inspector classification, FL-style playlist & mixer routing, analytical 4-band EQ curve, and UI geometry).
+- `./scripts/test.sh` runs **101** automated engine checks (hosted audio/MIDI recording, count-in/punch, Master bus inserts, out-of-process plugin scanner CLI, MIDI Learn binding/persistence, nondestructive editing, LV2 parameter persistence, automation rendering, factory presets/loops, timeline loop region, multi-clip copy/paste/duplicate, Piano Roll note copy/paste/duplicate, generic Inspector classification, FL-style playlist & mixer routing, analytical 4-band EQ curve, and UI geometry).
 - Measured local empty-project benchmarks (60 s idle after 5 s warmup):
-  - Dev laptop (`zeb-laptop-cos`, ALSA/PipeWire, 48 kHz, 256-sample buffer, `0.6.0-dev` after fixing an idle `Timeline` scrollbar repaint loop): **470 ms** startup to window, **48.9 MiB** `VmRSS` (`50084 kB`), **4.85%** idle CPU of one logical core (down from 10.5%).
-  - Legacy desktop (`hines-krea`, Intel Core i7-3770 @ 3.40 GHz Ivy Bridge / no AVX2, 7.7 GiB RAM, CachyOS KDE/Xwayland, ALSA/PipeWire, 44.1 kHz, 512-sample buffer, `v0.5.4-1` pre-fix): **488 ms** startup to window, **54.4 MiB** `VmRSS`, **12.62%** idle CPU of one logical core (5.18% headless audio-only; re-measure after `0.6.0` release).
+  - Legacy desktop (`hines-krea`, Intel Core i7-3770 @ 3.40 GHz Ivy Bridge / no AVX2, 7.7 GiB RAM, CachyOS KDE/Xwayland, ALSA/PipeWire, 44.1 kHz, 512-sample buffer, `v0.6.0-1`): **477 ms** startup to window, **51.0 MiB** `VmRSS`, **3.11%** idle CPU of one logical core (~0.39% total across 8 threads; down from 12.62% in `v0.5.4-1`).
+  - Dev laptop (`zeb-laptop-cos`, ALSA/PipeWire, 48 kHz, 256-sample buffer, `v0.6.0`): **470 ms** startup to window, **48.9 MiB** `VmRSS` (`50084 kB`), **4.85%** idle CPU of one logical core (down from 10.50%).
 - See [`docs/BACKLOG.md`](docs/BACKLOG.md) for open items (Ableton Link, MIDI beat clock follower, third-party preset import, and MIDI hardware measurement), as well as [`docs/USAGE.md`](docs/USAGE.md), [`docs/PLAN.md`](docs/PLAN.md), [`docs/VALIDATION.md`](docs/VALIDATION.md), and [`AGENTS.md`](AGENTS.md).
 
 Final distribution license has not yet been selected; pinned third-party licenses (Tracktion Engine, JUCE, Signalsmith Stretch, etc.) apply separately.

@@ -27,6 +27,7 @@ public:
     juce::String message;
 
     explicit Session(bool offline = false);
+    ~Session();
 
     te::AudioTrack* track() const;
     bool open(const juce::File& f);
@@ -82,6 +83,14 @@ public:
     void ensureAudioSource();
     te::MidiClip* newMidiClip();
     void undo(bool redo);
+
+    // MIDI Learn & Controller Mappings
+    bool isMidiLearnActive() const;
+    void setMidiLearnActive(bool active);
+    void startMidiLearnForParameter(te::AutomatableParameter::Ptr param);
+    void clearMidiMapping(te::AutomatableParameter& param);
+    void clearAllMidiMappings();
+    juce::String midiMappingLabel(te::AutomatableParameter& param) const;
 };
 
 } // namespace minidaw
