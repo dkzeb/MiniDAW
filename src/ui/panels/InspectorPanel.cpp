@@ -634,6 +634,7 @@ void InspectorPanel::assignInput() {
     beginTransaction("Track input");
     auto* track = s.track();
     int index = inputs.getSelectedId() - 2;
+    s.edit->getTransport().ensureContextAllocated();
     auto devices = s.edit->getAllInputDevices();
     for (auto* in : devices)
         if (te::isOnTargetTrack(*in, *track, 0)) {
@@ -986,6 +987,7 @@ void InspectorPanel::sync(const InspectorSelection& sel) {
         inputs.addItem("No input", 1);
         int id = 2, current = 1;
         bool armed = false, mon = false;
+        s.edit->getTransport().ensureContextAllocated();
         for (auto* in : s.edit->getAllInputDevices()) {
             inputs.addItem(in->getInputDevice().getName(), id);
             if (te::isOnTargetTrack(*in, *t, 0)) {
