@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(MiniDAW VERSION 0.6.2 LANGUAGES C CXX)
+project(MiniDAW VERSION 0.7.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(TE_ADD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -11,6 +11,8 @@ target_sources(MiniDAW PRIVATE
     src/platform/PowerInhibitor.cpp
     src/platform/PluginScanner.cpp
     src/platform/Updater.cpp
+    src/controllers/NiDisplayProtocol.cpp
+    src/controllers/KompleteKontrolS49.cpp
     src/engine/EngineBehaviours.cpp
     src/engine/PlaylistModel.cpp
     src/engine/PresetManager.cpp
@@ -73,6 +75,11 @@ if(UNIX AND NOT APPLE)
     target_include_directories(MiniDAW PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/stretch-include")
     target_compile_definitions(MiniDAW PRIVATE TRACKTION_ENABLE_TIMESTRETCH_RUBBERBAND=1)
     target_link_libraries(MiniDAW PRIVATE PkgConfig::RUBBERBAND atomic)
+    pkg_check_modules(LIBUSB IMPORTED_TARGET libusb-1.0)
+    if(LIBUSB_FOUND)
+        target_compile_definitions(MiniDAW PRIVATE MINIDAW_HAS_LIBUSB=1)
+        target_link_libraries(MiniDAW PRIVATE PkgConfig::LIBUSB)
+    endif()
 endif()
 
 if(MSVC)
@@ -92,6 +99,7 @@ install(DIRECTORY "${MINIDAW_FACTORY_DIR}/" DESTINATION share/minidaw/Sounds PAT
 if(UNIX AND NOT APPLE)
     install(FILES packaging/minidaw.desktop DESTINATION share/applications)
     install(FILES packaging/minidaw.svg DESTINATION share/icons/hicolor/scalable/apps)
+    install(FILES packaging/60-minidaw-ni.rules DESTINATION lib/udev/rules.d)
 
     # JACK is implemented only in this JUCE translation unit; its public API/ABI
     # does not depend on JUCE_JACK. Keep backend-only flags local to that unit.

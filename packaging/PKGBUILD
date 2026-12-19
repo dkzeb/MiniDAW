@@ -1,6 +1,6 @@
 # Local checkout recipe. Run scripts/bootstrap.sh first, then cd packaging && makepkg.
 pkgname=minidaw
-pkgver=0.6.2
+pkgver=0.7.0
 pkgrel=1
 pkgdesc='MiniDAW - native audio, MIDI and automation workstation (alpha)'
 conflicts=('minidaw-playlist')
@@ -8,7 +8,7 @@ replaces=('minidaw-playlist')
 provides=('minidaw-playlist')
 arch=('x86_64')
 license=('LicenseRef-MiniDAW-Unspecified')
-depends=('alsa-lib' 'freetype2' 'fontconfig' 'libx11' 'libxext' 'libxinerama' 'libxrandr' 'libxcursor' 'rubberband' 'glibc' 'gcc-libs')
+depends=('alsa-lib' 'freetype2' 'fontconfig' 'libx11' 'libxext' 'libxinerama' 'libxrandr' 'libxcursor' 'rubberband' 'libusb' 'glibc' 'gcc-libs')
 makedepends=('cmake' 'ninja' 'git' 'python')
 optdepends=('pipewire-jack: PipeWire through JACK' 'jack: JACK audio backend')
 options=('!lto')

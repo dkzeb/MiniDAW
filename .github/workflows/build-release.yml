@@ -24,7 +24,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed \
             git cmake ninja python pkgconf github-cli \
-            alsa-lib freetype2 fontconfig pipewire-jack rubberband \
+            alsa-lib freetype2 fontconfig pipewire-jack rubberband libusb \
             libx11 libxext libxinerama libxrandr libxcursor libxi
 
       - name: Checkout repository with submodules

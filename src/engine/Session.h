@@ -30,6 +30,7 @@ public:
     ~Session();
 
     te::AudioTrack* track() const;
+    void replaceEdit(std::unique_ptr<te::Edit> next);
     bool open(const juce::File& f);
     bool save();
     bool saveAs(const juce::File& targetFile);
