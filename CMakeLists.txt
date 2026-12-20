@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(MiniDAW VERSION 0.7.1 LANGUAGES C CXX)
+project(MiniDAW VERSION 0.7.5 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(TE_ADD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -35,6 +35,7 @@ target_sources(MiniDAW PRIVATE
     src/ui/panels/WindowManager.cpp
     src/app/Workstation.cpp
     src/app/Main.cpp
+    src/mcp/McpServer.cpp
     src/testing/SelfTestRunner.cpp)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(MINIDAW_FACTORY_DIR "${CMAKE_CURRENT_BINARY_DIR}/factory-sounds")

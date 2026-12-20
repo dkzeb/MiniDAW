@@ -4,7 +4,7 @@ A lightweight, native Linux DAW written in C++20 for **CachyOS** and low-power o
 
 MiniDAW focuses on reliable recording, bounded memory usage, and meeting audio callback deadlines rather than heavy visual effects.
 
-**Status: development alpha (`v0.7.1`).** Native Arch/CachyOS packages (`minidaw`) and Windows x64 portable builds (`MiniDAW-windows-x64.zip`) are published via GitHub Releases with a built-in Linux updater (`minidaw-update`, which updates only `minidaw` and automatically closes/relaunches MiniDAW). Audio/UI acceptance has been verified on a second CachyOS machine (`i7-3770`), and Native Instruments Komplete Kontrol S49 MK2 dual-screen USB/HID integration has been verified on hardware.
+**Status: development alpha (`v0.7.5`).** Native Arch/CachyOS packages (`minidaw`) and Windows x64 portable builds (`MiniDAW-windows-x64.zip`) are published via GitHub Releases with a built-in Linux updater (`minidaw-update`, which updates only `minidaw` and automatically closes/relaunches MiniDAW). Audio/UI acceptance has been verified on a second CachyOS machine (`i7-3770`), and Native Instruments Komplete Kontrol S49 MK2 dual-screen USB/HID integration has been verified on hardware.
 
 ## Installation & Updates (Arch / CachyOS)
 
@@ -35,6 +35,7 @@ Build from source (requires CMake, Ninja, Python, `rubberband`, `alsa-lib`, `fre
 - **Project & Safety**: Unified `ValueTree` undo/redo with named history, `Untitled` overwrite protection, project save/backup, autosave/recovery (skips `Untitled` sessions), and stereo WAV, per-track stem WAV, and MIDI export.
 - **Native Instruments Hardware Integration (Komplete Kontrol S49/S61/S88 MK2 & Maschine MK3)**: Hot-plug `libusb-1.0` support (zero audio-thread impact) driving both `480×272` RGB565 displays with dirty-rect diffing (Left: transport, BPM, key/scale, active track, live meter, plugin status; Right: 8 live encoder parameter arcs with capacitive touch highlight or 8-channel Mixer view), 49-key RGB Light Guide synced to Project Key/Scale, synchronized transport/mute/solo/mode button LEDs, 4D encoder navigation, and `60-minidaw-ni.rules` udev rules for non-root access.
 - **MIDI Learn & Hardware CC Mapping**: Global `MIDI` Learn toggle (`Ctrl+M` or **Options → MIDI Learn mode**), right-click **MIDI Learn... / Clear MIDI Mapping** on Mixer faders/pan/send-knobs, Inspector gain/pan, and plugin parameter sliders, plus an **Options → MIDI Mappings...** manager with automatic project save/reload persistence.
+- **Built-in Agentic MCP Server (`--mcp`, `--mcp-port <port>`, `--mcp-connect <port>`)**: Native JSON-RPC 2.0 Model Context Protocol server (36 tools) exposing project management, transport, tempo/meter, tracks/buses/sends, FL mixer channels, MIDI clip/note/CC/quantize editing, clip edit & time-stretch, track & Master-bus plugins (built-in + VST3/LV2), automation curves, presets, recording config, and WAV/MIDI/stem rendering — headless via stdio or live against the open GUI over `127.0.0.1` (marshaled onto the MessageManager thread, zero audio-thread impact).
 - **Lightweight & Compatible**: Baseline `x86-64` build (`-march=x86-64 -mtune=generic`) without AVX/AVX2 requirements, Eco mode, and cached waveform peaks.
 
 ## Testing & Known Limits

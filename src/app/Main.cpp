@@ -1,5 +1,6 @@
 #include "app/Workstation.h"
 #include "engine/Session.h"
+#include "mcp/McpServer.h"
 #include "platform/PluginScanner.h"
 #include "testing/SelfTestRunner.h"
 #include "ui/theme/Theme.h"
@@ -41,6 +42,7 @@ class MiniDAWApplication : public JUCEApplication {
     };
 
     std::unique_ptr<MainWindow> window;
+    std::unique_ptr<McpTcpBridge> mcpBridge;
 
 public:
     const String getApplicationName() override { return "MiniDAW"; }
@@ -58,6 +60,30 @@ public:
         }
         if (te::PluginManager::startChildProcessPluginScan(commandLine)) return;
         LookAndFeel::setDefaultLookAndFeel(&theme);
+
+        if (commandLine.startsWith("--mcp-connect") || commandLine.startsWith("--mcp --connect")) {
+            const String rest = commandLine.fromFirstOccurrenceOf("connect", false, false).trim();
+            const int port = rest.isNotEmpty() ? rest.getIntValue() : 7849;
+            setApplicationReturnValue(McpServer::runStdioProxy(port > 0 ? port : 7849));
+            quit();
+            return;
+        }
+
+        if (commandLine.startsWith("--mcp") && !commandLine.startsWith("--mcp-port")) {
+            const String projArg = commandLine.fromFirstOccurrenceOf("--mcp", false, false).trim().unquoted();
+            {
+                Session session(true);
+                if (projArg.isNotEmpty()) {
+                    const File f(projArg);
+                    if (f.existsAsFile())
+                        session.open(f);
+                }
+                McpServer server(session);
+                setApplicationReturnValue(server.runStdio());
+            }
+            quit();
+            return;
+        }
 
         if (commandLine.startsWith("--self-test")) {
             auto folder = File(commandLine.fromFirstOccurrenceOf("--self-test", false, false).trim().unquoted());
@@ -114,10 +140,26 @@ public:
             });
         } else {
             window = std::make_unique<MainWindow>();
+
+            int mcpPort = 0;
+            if (commandLine.contains("--mcp-port")) {
+                mcpPort = commandLine.fromFirstOccurrenceOf("--mcp-port", false, false).trim().getIntValue();
+            } else {
+                const String envPort = SystemStats::getEnvironmentVariable("MINIDAW_MCP_PORT", {});
+                if (envPort.isNotEmpty())
+                    mcpPort = envPort.getIntValue();
+            }
+            if (mcpPort > 0) {
+                if (auto* ws = dynamic_cast<Workstation*>(window->getContentComponent())) {
+                    mcpBridge = std::make_unique<McpTcpBridge>(ws->s, mcpPort, [ws] { ws->refresh(); });
+                    mcpBridge->start();
+                }
+            }
         }
     }
 
     void shutdown() override {
+        mcpBridge.reset();
         window.reset();
         LookAndFeel::setDefaultLookAndFeel(nullptr);
     }
