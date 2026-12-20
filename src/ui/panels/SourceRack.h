@@ -26,8 +26,11 @@ private:
 
     int getNumRows() override;
     void paintListBoxItem(int index, juce::Graphics& g, int width, int height, bool highlighted) override;
+    void listBoxItemClicked(int index, const juce::MouseEvent& e) override;
     void selectedRowsChanged(int index) override;
     void listBoxItemDoubleClicked(int index, const juce::MouseEvent&) override;
+    static juce::Rectangle<int> catchMidiRect(int width, int height);
+    void showCatchMidiMenu(int index, const juce::MouseEvent& e);
 };
 
 } // namespace minidaw

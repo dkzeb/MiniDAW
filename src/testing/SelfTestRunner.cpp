@@ -857,6 +857,38 @@ bool SelfTestRunner::runAll(Session& s, const File& dir) {
                             "Komplete Kontrol S49 MK2 dual-screen renderer produces valid 480x272 RGB565 frames");
             }
 
+            // Catch MIDI routing: toggle MIDI input on specific channels (including layering & turn off)
+            {
+                s.addTrack(true);
+                auto* chA = s.track();
+                s.addTrack(true);
+                auto* chB = s.track();
+                if (chA && chB) {
+                    const bool enabledA = s.setCatchMidi(*chA, true);
+                    const bool catchingA = s.isCatchingMidi(*chA) && s.catchMidiDeviceName(*chA).isNotEmpty();
+                    const bool enabledB = s.setCatchMidi(*chB, true);
+                    const bool catchingBoth = s.isCatchingMidi(*chA) && s.isCatchingMidi(*chB);
+                    const bool disabledA = s.setCatchMidi(*chA, false);
+                    const bool onlyB = !s.isCatchingMidi(*chA) && s.isCatchingMidi(*chB);
+                    s.setCatchMidi(*chB, false);
+                    const bool noneAfter = !s.isCatchingMidi(*chA) && !s.isCatchingMidi(*chB);
+                    ok &= check(enabledA && catchingA && enabledB && catchingBoth && disabledA && onlyB && noneAfter,
+                                "Catch MIDI toggles live MIDI routing per channel, supports layering, and cleanly turns off");
+                }
+
+                // MIDI activity indicator state (lock-free monitor ignores clock/active-sense, tracks notes & CC)
+                const auto beforeCount = s.midiActivity().eventCount;
+                s.recordMidiActivity(MidiMessage::midiClock());
+                const bool clockIgnored = s.midiActivity().eventCount == beforeCount;
+                s.recordMidiActivity(MidiMessage::noteOn(1, 60, (uint8)100));
+                const auto noteSnap = s.midiActivity();
+                s.recordMidiActivity(MidiMessage::controllerEvent(1, 74, 64));
+                const auto ccSnap = s.midiActivity();
+                ok &= check(clockIgnored && noteSnap.eventCount == beforeCount + 1 && noteSnap.summary() == "C4 v100"
+                            && ccSnap.eventCount == beforeCount + 2 && ccSnap.summary() == "CC74 64",
+                            "MIDI activity monitor ignores clock and tracks NoteOn/CC events lock-free");
+            }
+
             const auto savedFile = dir.getChildFile("NamedSong").getChildFile("NamedSong.tracktionedit");
             ok &= check(s.saveAs(savedFile) && !s.isUntitled() && savedFile.existsAsFile(),
                         "saveAs persists untitled session to a named project");

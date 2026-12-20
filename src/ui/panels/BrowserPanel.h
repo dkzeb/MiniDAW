@@ -27,6 +27,20 @@ public:
     void refresh();
     void showLibraryMenu(juce::File file = {});
 
+    struct HardwareRow {
+        juce::String label, sub;
+        bool isGroup = false, expanded = false;
+        int indent = 0;
+    };
+    int currentTab() const noexcept { return activeTab; }
+    void setActiveTab(int tab);
+    int totalRows() const noexcept { return (int)rows.size(); }
+    int currentSelectedRow() const { return list.getSelectedRow(); }
+    void selectRowByIndex(int idx);
+    void activateSelectedRow();
+    void auditionSelectedRow();
+    std::vector<HardwareRow> rowsWindow(int centerRow, int maxCount, int& outStartIndex) const;
+
     void mouseDown(const juce::MouseEvent& e) override;
     void paint(juce::Graphics& g) override;
     void paintOverChildren(juce::Graphics& g) override;

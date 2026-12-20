@@ -24,9 +24,13 @@ public:
                  const juce::String& routeBadge,
                  int insertCount,
                  bool isSelected,
+                 bool isCatchingMidi,
+                 const juce::String& midiDeviceName,
                  std::vector<SendSlot> sends,
                  std::function<void()> selected,
-                 std::function<void(juce::Component*)> menu = {});
+                 std::function<void(juce::Component*)> menu = {},
+                 std::function<void(bool)> toggleCatchMidi = {},
+                 std::function<void(juce::Component*)> catchMidiMenu = {});
     ~ChannelStrip() override;
 
     void updateMeter(float master);
@@ -45,7 +49,16 @@ private:
     juce::Slider fader { juce::Slider::LinearVertical, juce::Slider::TextBoxBelow };
     juce::Slider pan { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
     juce::TextButton select { "Inserts" }, options { "..." };
+    struct MidiCatchButton : juce::ToggleButton {
+        std::function<void()> onRightClick;
+        MidiCatchButton() : ToggleButton("MIDI") {}
+        void mouseDown(const juce::MouseEvent& e) override {
+            if (e.mods.isPopupMenu() && onRightClick) { onRightClick(); return; }
+            ToggleButton::mouseDown(e);
+        }
+    };
     juce::ToggleButton mute { "M" }, solo { "S" };
+    MidiCatchButton catchMidi;
     std::vector<SendSlot> sendSlots;
     juce::OwnedArray<juce::Slider> sendKnobs;
     float level = -100.0f;
@@ -54,6 +67,8 @@ private:
     bool selectedStrip = false;
     std::function<void()> onSelected;
     std::function<void(juce::Component*)> onMenu;
+    std::function<void(bool)> onToggleCatchMidi;
+    std::function<void(juce::Component*)> onCatchMidiMenu;
 };
 
 class Mixer : public juce::Component {
@@ -88,6 +103,7 @@ private:
     int rightZoneWidth = 0;
 
     ChannelStrip* createStripFor(te::AudioTrack* t, int trackIndex);
+    void showCatchMidiMenu(te::AudioTrack& track, juce::Rectangle<int> anchorScreenArea);
     void showStripMenu(te::AudioTrack& track, int trackIndex, juce::Rectangle<int> anchorScreenArea);
     void renameTrackDialog(te::AudioTrack& track);
     void customGroupDialog(te::AudioTrack& track);

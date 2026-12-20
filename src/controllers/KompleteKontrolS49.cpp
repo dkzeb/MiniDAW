@@ -192,7 +192,8 @@ void KompleteKontrolS49::renderLeftScreen(Image& img, const NiControllerSnapshot
     g.fillRoundedRectangle(12.0f, 214.0f, 456.0f, 46.0f, 6.0f);
     g.setFont(FontOptions(12.0f, Font::bold));
     g.setColour(Palette::accent);
-    g.drawText(snap.mixerMode ? "MODE: MIXER" : "MODE: PLUGIN", 24, 220, 120, 16, Justification::centredLeft);
+    g.drawText(snap.browserMode ? "MODE: BROWSER" : (snap.mixerMode ? "MODE: MIXER" : "MODE: PLUGIN"),
+               24, 220, 140, 16, Justification::centredLeft);
     g.setFont(FontOptions(14.0f));
     g.setColour(Palette::ink);
     String fxSummary = snap.pluginName.isNotEmpty()
@@ -220,6 +221,58 @@ void KompleteKontrolS49::renderRightScreen(Image& img, const NiControllerSnapsho
 
     g.setFont(FontOptions(14.0f, Font::bold));
     g.setColour(Palette::ink);
+    if (snap.browserMode) {
+        g.drawText("BROWSER", 12, 6, 95, 22, Justification::centredLeft);
+        const char* tabNames[3] { "Plugins", "Files", "Sounds" };
+        for (int t = 0; t < 3; ++t) {
+            const int tx = 112 + t * 88;
+            const bool active = (snap.browserTab == t);
+            g.setColour(active ? Palette::accent : Colour(0xff1e2d37));
+            g.fillRoundedRectangle((float)tx, 5.0f, 82.0f, 22.0f, 4.0f);
+            g.setColour(active ? Colours::black : Palette::ink.withAlpha(0.75f));
+            g.setFont(FontOptions(12.0f, Font::bold));
+            g.drawText(tabNames[t], tx, 5, 82, 22, Justification::centred);
+        }
+        g.setColour(Colour(0xff233744));
+        g.fillRoundedRectangle(384.0f, 5.0f, 86.0f, 22.0f, 4.0f);
+        g.setColour(Palette::accent);
+        g.setFont(FontOptions(11.5f, Font::bold));
+        g.drawText("PREVIEW", 384, 5, 86, 22, Justification::centred);
+
+        // 8 scrollable browser rows
+        for (int i = 0; i < 8; ++i) {
+            const auto& r = snap.browserRows[(size_t)i];
+            const int y = 39 + i * 26;
+            if (!r.valid) continue;
+            const int absIdx = snap.browserStartRow + i;
+            const bool sel = (absIdx == snap.browserSelectedRow);
+            g.setColour(sel ? Colour(0xff1f3c4a) : (i % 2 == 0 ? Colour(0xff111a21) : Colour(0xff141f27)));
+            g.fillRoundedRectangle(8.0f, (float)y, 464.0f, 24.0f, 4.0f);
+            if (sel) {
+                g.setColour(Palette::accent);
+                g.fillRect(8, y, 4, 24);
+            }
+            const int x = 18 + jmin(4, r.indent) * 14;
+            g.setFont(FontOptions(13.0f, r.isGroup ? Font::bold : Font::plain));
+            g.setColour(sel ? Palette::accent : (r.isGroup ? Palette::ink : Palette::ink.withAlpha(0.88f)));
+            const String prefix = r.isGroup ? (r.expanded ? "v " : "> ") : "";
+            g.drawText(prefix + r.label, x, y, 365 - x, 24, Justification::centredLeft, true);
+            if (r.sub.isNotEmpty()) {
+                g.setFont(FontOptions(11.0f));
+                g.setColour(Palette::ink.withAlpha(0.55f));
+                g.drawText(r.sub, 370, y, 94, 24, Justification::centredRight, true);
+            }
+        }
+
+        // Bottom hint strip
+        g.setColour(Colour(0xff16222a));
+        g.fillRect(0, 248, 480, 24);
+        g.setFont(FontOptions(11.0f));
+        g.setColour(Palette::ink.withAlpha(0.65f));
+        g.drawText("4D: Scroll  |  Push / Preset: Load/Insert  |  </>: Tab  |  Btn8: Preview",
+                   8, 250, 464, 20, Justification::centred);
+        return;
+    }
     if (snap.mixerMode) {
         g.drawText("MIXER CHANNELS (ENCODERS 1-8)", 12, 6, 360, 22, Justification::centredLeft);
     } else {
@@ -328,7 +381,36 @@ void KompleteKontrolS49::renderRightScreen(Image& img, const NiControllerSnapsho
 }
 
 void KompleteKontrolS49::processHidReport(const uint8_t* data, int len) {
-    if (len < 10 || data[0] != 0x01) return;
+    if (len < 2) return;
+
+    // Report ID 0xaa (51 bytes on S49/S61/S88 MK2): standalone/MIDI-mode 8 knob values (0..127 at bytes 17 + i*2)
+    if (data[0] == 0xaa && len >= 33) {
+        for (int i = 0; i < 8; ++i) {
+            const uint8_t val = data[17 + i * 2];
+            if (knobsAaInitialised && val != lastKnobAa[(size_t)i]) {
+                if (hidDebugEnabled)
+                    std::cerr << "[NI HID 0xaa] knob[" << i << "] = " << (int)val << "\n";
+                const float norm = jlimit(0.0f, 1.0f, (float)val / 127.0f);
+                if (cb.onEncoderAbsolute) {
+                    auto fn = cb.onEncoderAbsolute;
+                    MessageManager::callAsync([fn, i, norm] { fn(i, norm); });
+                } else if (cb.onEncoderDelta) {
+                    const float d = ((int)val - (int)lastKnobAa[(size_t)i]) / 127.0f;
+                    auto fn = cb.onEncoderDelta;
+                    MessageManager::callAsync([fn, i, d] { fn(i, d); });
+                }
+            }
+            lastKnobAa[(size_t)i] = val;
+        }
+        knobsAaInitialised = true;
+        return;
+    }
+
+    if (len < 10 || data[0] != 0x01) {
+        if (hidDebugEnabled)
+            std::cerr << "[NI HID] unhandled report id=0x" << std::hex << (int)data[0] << std::dec << " len=" << len << "\n";
+        return;
+    }
 
     if (hidDebugEnabled && hasLastHidReport) {
         for (int i = 0; i < jmin(len, 64); ++i) {
@@ -346,8 +428,7 @@ void KompleteKontrolS49::processHidReport(const uint8_t* data, int len) {
                 newTouch |= (uint8_t)(1u << i);
         if (newTouch != touchedKnobsMask.load(std::memory_order_relaxed)) {
             touchedKnobsMask.store(newTouch, std::memory_order_release);
-            // Trigger a right-screen highlight redraw on the message thread
-            if (cb.onSetMixerMode) {
+            if (!snapshot.browserMode && cb.onSetMixerMode) {
                 bool curMixer = false;
                 {
                     const ScopedLock sl(stateLock);
@@ -360,6 +441,14 @@ void KompleteKontrolS49::processHidReport(const uint8_t* data, int len) {
     }
 
     const bool shiftHeld = (data[2] & 0x80u) != 0;
+    const bool tempoHeld = (data[3] & 0x04u) != 0;
+    bool inBrowserMode = false;
+    int curBrowserTab = 0;
+    {
+        const ScopedLock sl(stateLock);
+        inBrowserMode = snapshot.browserMode;
+        curBrowserTab = snapshot.browserTab;
+    }
 
     // 4D encoder wheel (byte 9, 4-bit wraparound 0..15)
     if (len > 9) {
@@ -370,7 +459,14 @@ void KompleteKontrolS49::processHidReport(const uint8_t* data, int len) {
             if (delta < -8) delta += 16;
             if (delta != 0) {
                 const int dir = delta > 0 ? 1 : -1;
-                if (shiftHeld && cb.onStepPage) {
+                if (tempoHeld && cb.onAdjustBpm) {
+                    const double bpmStep = (shiftHeld ? 0.5 : 1.0) * (double)delta;
+                    auto fn = cb.onAdjustBpm;
+                    MessageManager::callAsync([fn, bpmStep] { fn(bpmStep); });
+                } else if (inBrowserMode && cb.onBrowserScroll) {
+                    auto fn = cb.onBrowserScroll;
+                    MessageManager::callAsync([fn, dir] { fn(dir); });
+                } else if (shiftHeld && cb.onStepPage) {
                     auto fn = cb.onStepPage;
                     MessageManager::callAsync([fn, dir] { fn(dir); });
                 } else if (cb.onStepTrack) {
@@ -413,6 +509,14 @@ void KompleteKontrolS49::processHidReport(const uint8_t* data, int len) {
             if (fn) MessageManager::callAsync([fn] { fn(); });
         };
 
+        // Byte 1: Top display buttons DBTN5(0x01)=Plugins, DBTN6(0x02)=Files, DBTN7(0x04)=Sounds, DBTN8(0x08)=Preview (in Browser mode)
+        if (inBrowserMode) {
+            if (pressed(1, 0x01) && cb.onBrowserSetTab) { auto fn = cb.onBrowserSetTab; MessageManager::callAsync([fn] { fn(0); }); }
+            if (pressed(1, 0x02) && cb.onBrowserSetTab) { auto fn = cb.onBrowserSetTab; MessageManager::callAsync([fn] { fn(1); }); }
+            if (pressed(1, 0x04) && cb.onBrowserSetTab) { auto fn = cb.onBrowserSetTab; MessageManager::callAsync([fn] { fn(2); }); }
+            if (pressed(1, 0x08)) fire(shiftHeld ? cb.onBrowserActivate : cb.onBrowserAudition);
+        }
+
         // Byte 2: AUTO(0x01), QUANTIZE(0x02), ARP(0x04), SCALE(0x08), PLAY(0x10), LOOP(0x20), UNDO(0x40), SHIFT(0x80)
         if (pressed(2, 0x01)) fire(cb.onToggleMidiLearn);
         if (pressed(2, 0x02)) fire(cb.onQuantize);
@@ -426,23 +530,34 @@ void KompleteKontrolS49::processHidReport(const uint8_t* data, int len) {
         if (pressed(3, 0x01)) fire(cb.onStop);
         if (pressed(3, 0x02)) fire(shiftHeld ? cb.onToggleCountIn : cb.onRecord);
         if (pressed(3, 0x08)) fire(cb.onToggleClick);
-        if (pressed(3, 0x10) && cb.onStepPlugin) { auto fn = cb.onStepPlugin; MessageManager::callAsync([fn] { fn(-1); }); }
-        if (pressed(3, 0x40) && cb.onStepPlugin) { auto fn = cb.onStepPlugin; MessageManager::callAsync([fn] { fn(+1); }); }
+        if (pressed(3, 0x10)) {
+            if (inBrowserMode && cb.onBrowserScroll) { auto fn = cb.onBrowserScroll; MessageManager::callAsync([fn] { fn(-1); }); }
+            else if (cb.onStepPlugin) { auto fn = cb.onStepPlugin; MessageManager::callAsync([fn] { fn(-1); }); }
+        }
+        if (pressed(3, 0x40)) {
+            if (inBrowserMode && cb.onBrowserScroll) { auto fn = cb.onBrowserScroll; MessageManager::callAsync([fn] { fn(+1); }); }
+            else if (cb.onStepPlugin) { auto fn = cb.onStepPlugin; MessageManager::callAsync([fn] { fn(+1); }); }
+        }
         if (pressed(3, 0x80)) {
-            if (shiftHeld && cb.onStepTrack) { auto fn = cb.onStepTrack; MessageManager::callAsync([fn] { fn(-1); }); }
+            if (tempoHeld && cb.onAdjustBpm) { auto fn = cb.onAdjustBpm; MessageManager::callAsync([fn] { fn(-1.0); }); }
+            else if (inBrowserMode && cb.onBrowserSetTab) { auto fn = cb.onBrowserSetTab; int next = jmax(0, curBrowserTab - 1); MessageManager::callAsync([fn, next] { fn(next); }); }
+            else if (shiftHeld && cb.onStepTrack) { auto fn = cb.onStepTrack; MessageManager::callAsync([fn] { fn(-1); }); }
             else if (cb.onStepPage) { auto fn = cb.onStepPage; MessageManager::callAsync([fn] { fn(-1); }); }
         }
         if (pressed(3, 0x20)) {
-            if (shiftHeld && cb.onStepTrack) { auto fn = cb.onStepTrack; MessageManager::callAsync([fn] { fn(+1); }); }
+            if (tempoHeld && cb.onAdjustBpm) { auto fn = cb.onAdjustBpm; MessageManager::callAsync([fn] { fn(+1.0); }); }
+            else if (inBrowserMode && cb.onBrowserSetTab) { auto fn = cb.onBrowserSetTab; int next = jmin(2, curBrowserTab + 1); MessageManager::callAsync([fn, next] { fn(next); }); }
+            else if (shiftHeld && cb.onStepTrack) { auto fn = cb.onStepTrack; MessageManager::callAsync([fn] { fn(+1); }); }
             else if (cb.onStepPage) { auto fn = cb.onStepPage; MessageManager::callAsync([fn] { fn(+1); }); }
         }
 
-        // Byte 4: MUTE(0x01), SOLO(0x02), SCENE(0x04), PATTERN(0x08), TRACK(0x10)
+        // Byte 4: MUTE(0x01), SOLO(0x02), SCENE(0x04), PATTERN(0x08), TRACK(0x10), KEY_MODE(0x20), CLEAR(0x40)
         if (pressed(4, 0x01)) fire(cb.onToggleMute);
         if (pressed(4, 0x02)) fire(cb.onToggleSolo);
         if (pressed(4, 0x04)) fire(cb.onFocusPlaylist);
-        if (pressed(4, 0x08)) fire(cb.onOpenStep);
+        if (pressed(4, 0x08)) fire(shiftHeld ? cb.onOpenStep : cb.onOpenPattern);
         if (pressed(4, 0x10)) fire(cb.onOpenPiano);
+        if (pressed(4, 0x40)) fire(cb.onCloseSecondaryWindows);
 
         // Byte 5: MIXER(0x01), PLUG-IN(0x02), BROWSER(0x04), MIDI(0x20)
         if (pressed(5, 0x01)) {
@@ -453,14 +568,28 @@ void KompleteKontrolS49::processHidReport(const uint8_t* data, int len) {
             auto fn = cb.onSetMixerMode;
             MessageManager::callAsync([fn] { fn(false); });
         }
-        if (pressed(5, 0x04)) fire(cb.onToggleBrowser);
+        if (pressed(5, 0x04)) fire(shiftHeld ? cb.onToggleBrowser : cb.onToggleBrowserMode);
         if (pressed(5, 0x20)) fire(cb.onToggleMidiLearn);
 
         // Byte 6: 4D directional switches: LEFT(0x10), UP(0x20), DOWN/PRESS(0x40), RIGHT(0x80)
-        if (pressed(6, 0x10) && cb.onStepTrack)  { auto fn = cb.onStepTrack;  MessageManager::callAsync([fn] { fn(-1); }); }
-        if (pressed(6, 0x80) && cb.onStepTrack)  { auto fn = cb.onStepTrack;  MessageManager::callAsync([fn] { fn(+1); }); }
-        if (pressed(6, 0x20) && cb.onStepPlugin) { auto fn = cb.onStepPlugin; MessageManager::callAsync([fn] { fn(-1); }); }
-        if (pressed(6, 0x40) && cb.onStepPlugin) { auto fn = cb.onStepPlugin; MessageManager::callAsync([fn] { fn(+1); }); }
+        if (pressed(6, 0x10)) {
+            if (tempoHeld && cb.onAdjustBpm) { auto fn = cb.onAdjustBpm; MessageManager::callAsync([fn] { fn(-1.0); }); }
+            else if (inBrowserMode && cb.onBrowserSetTab) { auto fn = cb.onBrowserSetTab; int next = jmax(0, curBrowserTab - 1); MessageManager::callAsync([fn, next] { fn(next); }); }
+            else if (cb.onStepTrack) { auto fn = cb.onStepTrack; MessageManager::callAsync([fn] { fn(-1); }); }
+        }
+        if (pressed(6, 0x80)) {
+            if (tempoHeld && cb.onAdjustBpm) { auto fn = cb.onAdjustBpm; MessageManager::callAsync([fn] { fn(+1.0); }); }
+            else if (inBrowserMode && cb.onBrowserSetTab) { auto fn = cb.onBrowserSetTab; int next = jmin(2, curBrowserTab + 1); MessageManager::callAsync([fn, next] { fn(next); }); }
+            else if (cb.onStepTrack) { auto fn = cb.onStepTrack; MessageManager::callAsync([fn] { fn(+1); }); }
+        }
+        if (pressed(6, 0x20)) {
+            if (inBrowserMode && cb.onBrowserScroll) { auto fn = cb.onBrowserScroll; MessageManager::callAsync([fn] { fn(-1); }); }
+            else if (cb.onStepPlugin) { auto fn = cb.onStepPlugin; MessageManager::callAsync([fn] { fn(-1); }); }
+        }
+        if (pressed(6, 0x40)) {
+            if (inBrowserMode) fire(cb.onBrowserActivate);
+            else if (cb.onStepPlugin) { auto fn = cb.onStepPlugin; MessageManager::callAsync([fn] { fn(+1); }); }
+        }
     }
 
     std::memcpy(lastHidReport.data(), data, (size_t)jmin(len, 64));
@@ -520,6 +649,7 @@ void KompleteKontrolS49::run() {
         lastLedSignature = -1;
         hasLastHidReport = false;
         encodersInitialised = false;
+        knobsAaInitialised = false;
         wheel4DInitialised = false;
         touchedKnobsMask.store(0, std::memory_order_release);
         // Request initial frame render on the message thread right after connecting
@@ -537,7 +667,7 @@ void KompleteKontrolS49::run() {
         while (!threadShouldExit() && usbOk) {
             // 1. Poll HID input (non-blocking 40ms timeout)
             if (hidClaimed) {
-                uint8_t hidBuf[64] {};
+                uint8_t hidBuf[96] {};
                 int transferred = 0;
                 const int rc = libusb_interrupt_transfer(handle, activeSpec->hidInEndpoint,
                                                          hidBuf, sizeof(hidBuf), &transferred, 40);

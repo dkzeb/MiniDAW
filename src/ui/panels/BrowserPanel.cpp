@@ -213,6 +213,54 @@ void BrowserPanel::refresh() {
     rebuild();
 }
 
+void BrowserPanel::setActiveTab(int tab) {
+    const int next = jlimit(0, 2, tab);
+    if (next == activeTab) return;
+    stopPreview();
+    activeTab = next;
+    rebuild();
+    if (!rows.empty()) list.selectRow(0);
+    repaint();
+}
+
+void BrowserPanel::selectRowByIndex(int idx) {
+    if (rows.empty()) return;
+    const int clamped = jlimit(0, (int)rows.size() - 1, idx);
+    list.selectRow(clamped);
+    list.scrollToEnsureRowIsOnscreen(clamped);
+}
+
+void BrowserPanel::activateSelectedRow() {
+    const int row = list.getSelectedRow();
+    if (isPositiveAndBelow(row, (int)rows.size()))
+        triggerRow(row);
+    else if (!rows.empty()) {
+        list.selectRow(0);
+        triggerRow(0);
+    }
+}
+
+void BrowserPanel::auditionSelectedRow() {
+    audition();
+}
+
+std::vector<BrowserPanel::HardwareRow> BrowserPanel::rowsWindow(int centerRow, int maxCount, int& outStartIndex) const {
+    std::vector<HardwareRow> out;
+    const int n = (int)rows.size();
+    if (n <= 0 || maxCount <= 0) { outStartIndex = 0; return out; }
+    const int clampedCenter = jlimit(0, n - 1, centerRow < 0 ? 0 : centerRow);
+    int start = jmax(0, clampedCenter - maxCount / 2);
+    if (start + maxCount > n) start = jmax(0, n - maxCount);
+    outStartIndex = start;
+    const int end = jmin(n, start + maxCount);
+    out.reserve((size_t)(end - start));
+    for (int i = start; i < end; ++i) {
+        const auto& r = rows[(size_t)i];
+        out.push_back({ r.label, r.sub, r.isGroup, r.expanded, r.indent });
+    }
+    return out;
+}
+
 int BrowserPanel::getNumRows() {
     return (int)rows.size();
 }

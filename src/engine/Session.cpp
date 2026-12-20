@@ -4,12 +4,121 @@
 #include "platform/PluginScanner.h"
 #include "core/TimeUtils.h"
 
+#include <atomic>
 #include <utility>
 #include <vector>
 
 namespace minidaw {
 
 using namespace juce;
+
+String MidiActivitySnapshot::summary() const {
+    switch (type) {
+        case 1: return MidiMessage::getMidiNoteName(jlimit(0, 127, data1), true, true, 4) + " v" + String(data2);
+        case 2: return MidiMessage::getMidiNoteName(jlimit(0, 127, data1), true, true, 4) + " off";
+        case 3: return "CC" + String(data1) + " " + String(data2);
+        case 4: return "PB " + String(data1);
+        case 5: return channel > 0 ? ("Ch " + String(channel)) : "MIDI";
+        default: return "MIDI IN";
+    }
+}
+
+struct Session::MidiActivityMonitor : public te::PhysicalMidiInputDevice::Listener,
+                                      public juce::ChangeListener,
+                                      private juce::AsyncUpdater {
+    Session& owner;
+    std::vector<std::weak_ptr<te::PhysicalMidiInputDevice>> attached;
+    std::atomic<uint32_t> eventCount { 0 };
+    std::atomic<uint32_t> lastEventMs { 0 };
+    std::atomic<int> channel { 0 };
+    std::atomic<int> type { 0 };
+    std::atomic<int> data1 { 0 };
+    std::atomic<int> data2 { 0 };
+
+    explicit MidiActivityMonitor(Session& s) : owner(s) {
+        owner.engine.getDeviceManager().addChangeListener(this);
+    }
+
+    ~MidiActivityMonitor() override {
+        cancelPendingUpdate();
+        owner.engine.getDeviceManager().removeChangeListener(this);
+        detachAll();
+    }
+
+    void detachAll() {
+        for (auto& w : attached)
+            if (auto dev = w.lock())
+                dev->removeListener(this);
+        attached.clear();
+    }
+
+    void attachAll() {
+        detachAll();
+        auto& dm = owner.engine.getDeviceManager();
+        for (auto& m : dm.getMidiInDevices()) {
+            if (auto phys = std::dynamic_pointer_cast<te::PhysicalMidiInputDevice>(m)) {
+                phys->addListener(this);
+                attached.push_back(phys);
+            }
+        }
+    }
+
+    void record(const MidiMessage& msg) {
+        if (msg.isMidiClock() || msg.isActiveSense())
+            return;
+
+        int t = 5, d1 = 0, d2 = 0;
+        if (msg.isNoteOn()) {
+            t = 1;
+            d1 = msg.getNoteNumber();
+            d2 = msg.getVelocity();
+        } else if (msg.isNoteOff()) {
+            t = 2;
+            d1 = msg.getNoteNumber();
+            d2 = 0;
+        } else if (msg.isController()) {
+            t = 3;
+            d1 = msg.getControllerNumber();
+            d2 = msg.getControllerValue();
+        } else if (msg.isPitchWheel()) {
+            t = 4;
+            d1 = msg.getPitchWheelValue() - 8192;
+            d2 = 0;
+        }
+
+        channel.store(msg.getChannel(), std::memory_order_relaxed);
+        type.store(t, std::memory_order_relaxed);
+        data1.store(d1, std::memory_order_relaxed);
+        data2.store(d2, std::memory_order_relaxed);
+        lastEventMs.store(Time::getMillisecondCounter(), std::memory_order_relaxed);
+        eventCount.fetch_add(1, std::memory_order_release);
+        triggerAsyncUpdate();
+    }
+
+    void handleIncomingMidiMessage(const MidiMessage& msg) override {
+        record(msg);
+    }
+
+    void changeListenerCallback(ChangeBroadcaster*) override {
+        attachAll();
+    }
+
+    void handleAsyncUpdate() override {
+        if (owner.onMidiActivity)
+            owner.onMidiActivity();
+    }
+
+    MidiActivitySnapshot snapshot() const {
+        MidiActivitySnapshot snap;
+        snap.eventCount = eventCount.load(std::memory_order_acquire);
+        snap.lastEventMs = lastEventMs.load(std::memory_order_relaxed);
+        snap.channel = channel.load(std::memory_order_relaxed);
+        snap.type = type.load(std::memory_order_relaxed);
+        snap.data1 = data1.load(std::memory_order_relaxed);
+        snap.data2 = data2.load(std::memory_order_relaxed);
+        return snap;
+    }
+};
 
 Session::Session(bool offline)
     : engine(std::make_unique<MiniDAWProperties>(),
@@ -74,9 +183,13 @@ Session::Session(bool offline)
         }
     }
     engine.getPluginManager().setUsesSeparateProcessForScanning(true);
+    midiActivityMonitor = std::make_unique<MidiActivityMonitor>(*this);
+    midiActivityMonitor->attachAll();
 }
 
 Session::~Session() {
+    onMidiActivity = nullptr;
+    midiActivityMonitor.reset();
     engine.getMidiLearnState().setActive(false);
     if (auto* ui = dynamic_cast<NativeUIBehaviour*>(&engine.getUIBehaviour()))
         ui->setFocusedEdit(nullptr);
@@ -426,6 +539,153 @@ void Session::enableInputs() {
         }
     }
     edit->getTransport().ensureContextAllocated();
+    attachMidiActivityListeners();
+}
+
+void Session::recordMidiActivity(const MidiMessage& msg) {
+    if (midiActivityMonitor)
+        midiActivityMonitor->record(msg);
+}
+
+MidiActivitySnapshot Session::midiActivity() const {
+    return midiActivityMonitor ? midiActivityMonitor->snapshot() : MidiActivitySnapshot {};
+}
+
+void Session::attachMidiActivityListeners() {
+    if (midiActivityMonitor)
+        midiActivityMonitor->attachAll();
+}
+
+bool Session::isMidiInput(const te::InputDeviceInstance& in) {
+    const auto type = in.owner.getDeviceType();
+    return type == te::InputDevice::physicalMidiDevice
+        || type == te::InputDevice::virtualMidiDevice;
+}
+
+Array<te::InputDeviceInstance*> Session::midiInputDevices() const {
+    Array<te::InputDeviceInstance*> result;
+    if (!edit) return result;
+    edit->getTransport().ensureContextAllocated();
+    te::InputDeviceInstance* allMidi = nullptr;
+    for (auto* in : edit->getAllInputDevices()) {
+        if (!in || !isMidiInput(*in)) continue;
+        if (in->getInputDevice().getDeviceID() == "all_midi_in")
+            allMidi = in;
+        else
+            result.add(in);
+    }
+    if (allMidi) result.insert(0, allMidi);
+    return result;
+}
+
+bool Session::isCatchingMidi(const te::AudioTrack& track) const {
+    if (!edit || !edit->getTransport().getCurrentPlaybackContext()) return false;
+    for (auto* in : edit->getAllInputDevices()) {
+        if (!in || !isMidiInput(*in)) continue;
+        if (!in->getTargets().contains(track.itemID)) continue;
+        if (in->isLivePlayEnabled(track) || in->isRecordingEnabled(track.itemID))
+            return true;
+    }
+    return false;
+}
+
+String Session::catchMidiDeviceName(const te::AudioTrack& track) const {
+    if (!edit || !edit->getTransport().getCurrentPlaybackContext()) return {};
+    for (auto* in : edit->getAllInputDevices()) {
+        if (!in || !isMidiInput(*in)) continue;
+        if (!in->getTargets().contains(track.itemID)) continue;
+        if (in->isLivePlayEnabled(track) || in->isRecordingEnabled(track.itemID))
+            return in->getInputDevice().getName();
+    }
+    return {};
+}
+
+bool Session::setCatchMidi(te::AudioTrack& track, bool enabled, const String& preferredDeviceID) {
+    if (!edit) return false;
+    auto& dm = engine.getDeviceManager();
+    auto* um = &edit->getUndoManager();
+
+    if (!enabled) {
+        if (edit->getTransport().getCurrentPlaybackContext()) {
+            for (auto* in : edit->getAllInputDevices()) {
+                if (!in || !isMidiInput(*in)) continue;
+                if (in->getTargets().contains(track.itemID)) {
+                    in->setRecordingEnabled(track.itemID, false);
+                    auto res = in->removeTarget(track.itemID, um);
+                    ignoreUnused(res);
+                }
+            }
+        }
+        message = "Catch MIDI OFF: " + track.getName();
+        return true;
+    }
+
+    // Ensure all physical & virtual MIDI inputs are enabled so newly connected USB keyboards
+    // (e.g. Komplete Kontrol S49) immediately feed "All MIDI Ins" and direct port routing.
+    for (auto& m : dm.getMidiInDevices()) {
+        if (!m->isEnabled()) m->setEnabled(true);
+        if (m->getMonitorMode() == te::InputDevice::MonitorMode::off)
+            m->setMonitorMode(te::InputDevice::MonitorMode::automatic);
+    }
+
+    edit->getTransport().ensureContextAllocated();
+    auto midiDevs = midiInputDevices();
+    if (midiDevs.isEmpty()) {
+        message = "No MIDI input devices available";
+        return false;
+    }
+
+    te::InputDeviceInstance* chosen = nullptr;
+    if (preferredDeviceID.isNotEmpty()) {
+        for (auto* in : midiDevs) {
+            if (in->getInputDevice().getDeviceID() == preferredDeviceID) {
+                chosen = in;
+                break;
+            }
+        }
+    }
+    if (!chosen) {
+        // Keep an already assigned MIDI input on this track if one exists
+        for (auto* in : midiDevs) {
+            if (in->getTargets().contains(track.itemID)) {
+                chosen = in;
+                break;
+            }
+        }
+    }
+    if (!chosen) {
+        // Prefer "All MIDI Ins" (first in midiInputDevices()), else default/first MIDI device
+        chosen = midiDevs[0];
+    }
+
+    // Remove other MIDI inputs on this track so we don't double-trigger notes
+    for (auto* other : midiDevs) {
+        if (other != chosen && other->getTargets().contains(track.itemID)) {
+            other->setRecordingEnabled(track.itemID, false);
+            auto res = other->removeTarget(track.itemID, um);
+            ignoreUnused(res);
+        }
+    }
+
+    auto& dev = chosen->getInputDevice();
+    if (!dev.isEnabled()) dev.setEnabled(true);
+    if (dev.getMonitorMode() == te::InputDevice::MonitorMode::off)
+        dev.setMonitorMode(te::InputDevice::MonitorMode::automatic);
+
+    if (!chosen->getTargets().contains(track.itemID)) {
+        auto res = chosen->setTarget(track.itemID, false, um, 0);
+        if (!res) {
+            message = String(res.error());
+            return false;
+        }
+    }
+    chosen->setRecordingEnabled(track.itemID, true);
+    message = "Catch MIDI ON: " + track.getName() + " <- " + dev.getName();
+    return true;
+}
+
+bool Session::toggleCatchMidi(te::AudioTrack& track) {
+    return setCatchMidi(track, !isCatchingMidi(track));
 }
 
 void Session::addTrack(bool midi) {
