@@ -454,7 +454,7 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
     // Track / Channel controls (always visible inside body)
     for (auto* c : std::initializer_list<Component*>{
             &eqBtn, &compBtn, &delayBtn, &reverbBtn, &trackTools, &trackTitle,
-            &gain, &pan, &gainLabel, &panLabel, &arm, &monitor, &mute, &solo,
+            &gain, &pan, &gainLabel, &panLabel, &catchMidi, &arm, &monitor, &mute, &solo,
             &inputs, &sourceSelector, &mixerRouteLabel, &mixerRouteBox, &trackName, &addPluginBtn })
         body.addAndMakeVisible(c);
 
@@ -529,6 +529,46 @@ InspectorPanel::InspectorPanel(Session& session) : s(session) {
             t->setSolo(solo.getToggleState());
         }
         if (onRefreshNeeded) onRefreshNeeded();
+    };
+    catchMidi.setTooltip("Route live MIDI input (e.g. USB keyboard) into this channel. Right-click to pick a specific MIDI port.");
+    catchMidi.onClick = [this] {
+        if (syncing) return;
+        if (auto* t = s.track()) {
+            beginTransaction("Toggle Catch MIDI");
+            s.setCatchMidi(*t, catchMidi.getToggleState());
+        }
+        if (onSyncNeeded) onSyncNeeded();
+    };
+    catchMidi.onRightClick = [this] {
+        auto* t = s.track();
+        if (!t || !s.edit) return;
+        PopupMenu menu;
+        menu.addSectionHeader("Catch MIDI on " + t->getName());
+        auto midiDevs = s.midiInputDevices();
+        const bool catching = s.isCatchingMidi(*t);
+        const String curName = s.catchMidiDeviceName(*t);
+        StringArray devIds;
+        for (int i = 0; i < midiDevs.size(); ++i) {
+            auto& dev = midiDevs[i]->getInputDevice();
+            devIds.add(dev.getDeviceID());
+            menu.addItem(i + 1, dev.getName(), true, catching && dev.getName() == curName);
+        }
+        if (midiDevs.isEmpty())
+            menu.addItem(-1, "No MIDI inputs detected", false);
+        menu.addSeparator();
+        menu.addItem(1000, "Off (stop catching MIDI)", catching, !catching);
+        auto editState = s.edit->state;
+        auto trackId = t->itemID;
+        menu.showMenuAsync(PopupMenu::Options().withTargetComponent(&catchMidi),
+            [safe = Component::SafePointer<InspectorPanel>(this), editState, trackId, devIds](int id) {
+                if (!safe || !id || !safe->s.edit || safe->s.edit->state != editState) return;
+                auto* tr = dynamic_cast<te::AudioTrack*>(te::findTrackForID(*safe->s.edit, trackId));
+                if (!tr) return;
+                safe->beginTransaction("Catch MIDI device");
+                if (id == 1000) safe->s.setCatchMidi(*tr, false);
+                else if (isPositiveAndBelow(id - 1, devIds.size())) safe->s.setCatchMidi(*tr, true, devIds[id - 1]);
+                if (safe->onSyncNeeded) safe->onSyncNeeded();
+            });
     };
     arm.onClick = [this] {
         if (auto* t = s.track())
@@ -957,6 +997,9 @@ void InspectorPanel::sync(const InspectorSelection& sel) {
         trackName.setEnabled(false);
         inputs.setEnabled(false);
         mixerRouteBox.setEnabled(false);
+        catchMidi.setEnabled(false);
+        catchMidi.setToggleState(false, dontSendNotification);
+        catchMidi.setButtonText("Catch MIDI");
         arm.setEnabled(false);
         monitor.setEnabled(false);
         mute.setEnabled(false);
@@ -972,6 +1015,7 @@ void InspectorPanel::sync(const InspectorSelection& sel) {
         trackName.setEnabled(true);
         inputs.setEnabled(true);
         mixerRouteBox.setEnabled(true);
+        catchMidi.setEnabled(true);
         arm.setEnabled(true);
         monitor.setEnabled(true);
         mute.setEnabled(true);
@@ -979,6 +1023,12 @@ void InspectorPanel::sync(const InspectorSelection& sel) {
         trackName.setText(t->getName(), false);
         mute.setToggleState(t->isMuted(false), dontSendNotification);
         solo.setToggleState(t->isSolo(false), dontSendNotification);
+        const bool catchingMidi = s.isCatchingMidi(*t);
+        const String midiDevName = s.catchMidiDeviceName(*t);
+        catchMidi.setToggleState(catchingMidi, dontSendNotification);
+        catchMidi.setButtonText(catchingMidi && midiDevName.isNotEmpty()
+            ? ("Catch MIDI: " + midiDevName)
+            : "Catch MIDI");
         if (auto* v = t->getVolumePlugin()) {
             gain.setValue(v->getVolumeDb(), dontSendNotification);
             pan.setValue(v->getPan(), dontSendNotification);
@@ -989,7 +1039,8 @@ void InspectorPanel::sync(const InspectorSelection& sel) {
         bool armed = false, mon = false;
         s.edit->getTransport().ensureContextAllocated();
         for (auto* in : s.edit->getAllInputDevices()) {
-            inputs.addItem(in->getInputDevice().getName(), id);
+            const bool isMidi = Session::isMidiInput(*in);
+            inputs.addItem(String(isMidi ? "[MIDI] " : "[Audio] ") + in->getInputDevice().getName(), id);
             if (te::isOnTargetTrack(*in, *t, 0)) {
                 current = id;
                 armed = in->isRecordingEnabled(t->itemID);
@@ -1184,7 +1235,9 @@ void InspectorPanel::layoutBody() {
     trackName.setBounds(pad, y, cw, 24); y += 28;
     inputs.setBounds(pad, y, cw - 34, 24);
     trackTools.setBounds(pad + cw - 30, y, 30, 24);
-    y += 30;
+    y += 28;
+    catchMidi.setBounds(pad, y, cw, 24);
+    y += 28;
 
     int bw4 = (cw - 12) / 4;
     arm.setBounds(pad, y, bw4, 24);

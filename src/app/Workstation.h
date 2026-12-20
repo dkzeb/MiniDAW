@@ -66,6 +66,21 @@ private:
             TextButton::mouseDown(e);
         }
     };
+    struct MidiActivityIndicator : juce::Component, juce::SettableTooltipClient, private juce::Timer {
+        Session& session;
+        std::function<void()> onLeftClick, onRightClick;
+        float glow = 0.0f;
+        uint32_t lastEventMs = 0;
+        juce::String labelText { "MIDI IN" };
+
+        explicit MidiActivityIndicator(Session& s);
+        ~MidiActivityIndicator() override { stopTimer(); }
+        void pulse();
+        void paint(juce::Graphics& g) override;
+        void mouseUp(const juce::MouseEvent& e) override;
+    private:
+        void timerCallback() override;
+    };
     struct ActionEntry {
         juce::String label;
         std::function<void()> callback;
@@ -96,6 +111,7 @@ private:
     te::LevelMeasurer::Client masterClient;
     float masterL = -100.0f, masterR = -100.0f;
     TransportDisplay clock { s };
+    MidiActivityIndicator midiActivity { s };
     juce::ToggleButton loop { "Loop" }, click { "Click" }, snap { "Snap" }, stretch { "Stretch" }, economy { "Eco" }, midiLearnBtn { "MIDI" };
     struct MidiLearnWatcher : te::MidiLearnState::Listener {
         Workstation& owner;
@@ -107,6 +123,7 @@ private:
     std::unique_ptr<KompleteKontrolS49> niController;
     uint64_t niSnapshotRev = 0;
     bool niMixerMode = false;
+    bool niBrowserMode = false;
     int niPluginIdx = 0;
     int niParamPage = 0;
     juce::Label title, status, bpmLabel { {}, "BPM" };

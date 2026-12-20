@@ -23,12 +23,16 @@ ChannelStrip::ChannelStrip(te::AudioTrack* t, te::VolumeAndPanPlugin::Ptr v,
                            ReferenceCountedObjectPtr<te::LevelMeterPlugin> m,
                            Colour colour, const String& groupName,
                            const String& routeBadge, int insertCount,
-                           bool isSelected, std::vector<SendSlot> sends,
+                           bool isSelected, bool isCatchingMidi, const String& midiDeviceName,
+                           std::vector<SendSlot> sends,
                            std::function<void()> selectedCb,
-                           std::function<void(Component*)> menuCb)
+                           std::function<void(Component*)> menuCb,
+                           std::function<void(bool)> toggleCatchMidiCb,
+                           std::function<void(Component*)> catchMidiMenuCb)
     : track(t), volume(v), meter(m), sendSlots(std::move(sends)), stripColour(colour), groupText(groupName),
-      selectedStrip(isSelected), onSelected(std::move(selectedCb)), onMenu(std::move(menuCb)) {
-    for (auto* c : std::initializer_list<Component*>{ &name, &routeLabel, &fader, &pan, &select, &options, &mute, &solo })
+      selectedStrip(isSelected), onSelected(std::move(selectedCb)), onMenu(std::move(menuCb)),
+      onToggleCatchMidi(std::move(toggleCatchMidiCb)), onCatchMidiMenu(std::move(catchMidiMenuCb)) {
+    for (auto* c : std::initializer_list<Component*>{ &name, &routeLabel, &fader, &pan, &select, &options, &mute, &solo, &catchMidi })
         addAndMakeVisible(c);
 
     name.setText(t ? t->getName() : "MASTER", dontSendNotification);
@@ -64,6 +68,14 @@ ChannelStrip::ChannelStrip(te::AudioTrack* t, te::VolumeAndPanPlugin::Ptr v,
     options.setVisible(t != nullptr);
     mute.setEnabled(t != nullptr);
     solo.setEnabled(t != nullptr);
+    catchMidi.setEnabled(t != nullptr);
+    catchMidi.setVisible(t != nullptr);
+    catchMidi.setToggleState(isCatchingMidi, dontSendNotification);
+    catchMidi.setTooltip(isCatchingMidi && midiDeviceName.isNotEmpty()
+        ? ("Catch MIDI ON (" + midiDeviceName + ") - click to turn off, right-click to choose port")
+        : "Catch MIDI input on this channel (right-click to choose MIDI port)");
+    catchMidi.onClick = [this] { if (auto fn = onToggleCatchMidi) fn(catchMidi.getToggleState()); };
+    catchMidi.onRightClick = [this] { if (auto fn = onCatchMidiMenu) fn(&catchMidi); };
     mute.onClick = [this] { if (track) track->setMute(mute.getToggleState()); };
     solo.onClick = [this] { if (track) track->setSolo(solo.getToggleState()); };
     if (track) {
@@ -160,8 +172,14 @@ void ChannelStrip::resized() {
     select.setBounds(5, 57, 94, 21);
     pan.setBounds(35, 81, 32, 36);
     fader.setBounds(30, 118, 44, 106);
-    mute.setBounds(5, 227, 45, 23);
-    solo.setBounds(54, 227, 45, 23);
+    if (track != nullptr) {
+        mute.setBounds(5, 227, 27, 23);
+        solo.setBounds(34, 227, 27, 23);
+        catchMidi.setBounds(63, 227, 36, 23);
+    } else {
+        mute.setBounds(5, 227, 45, 23);
+        solo.setBounds(54, 227, 45, 23);
+    }
     if (!sendKnobs.isEmpty()) {
         const int n = sendKnobs.size();
         const int kw = jmin(30, (getWidth() - 10) / n);
@@ -254,6 +272,8 @@ ChannelStrip* Mixer::createStripFor(te::AudioTrack* t, int trackIndex) {
         t, t->getVolumePlugin(), t->getLevelMeterPlugin(),
         col, displayGrp, badge, fxCount,
         !s.masterSelected && s.selectedTrack == trackIndex,
+        s.isCatchingMidi(*t),
+        s.catchMidiDeviceName(*t),
         std::move(sendSlots),
         [this, trackIndex] {
             auto* self = this;
@@ -271,7 +291,56 @@ ChannelStrip* Mixer::createStripFor(te::AudioTrack* t, int trackIndex) {
             self->s.selectedTrack = idx;
             if (self->selected) self->selected();
             if (tr) self->showStripMenu(*tr, idx, screenArea);
+        },
+        [this, trackPtr = te::AudioTrack::Ptr(t)](bool enabled) {
+            auto* self = this;
+            auto tr = trackPtr;
+            if (!tr || !self->s.edit) return;
+            self->s.edit->getUndoManager().beginNewTransaction("Toggle Catch MIDI");
+            self->s.setCatchMidi(*tr, enabled);
+            if (self->onChanged) self->onChanged();
+            else self->rebuild();
+        },
+        [this, trackPtr = te::AudioTrack::Ptr(t)](Component* anchor) {
+            auto* self = this;
+            auto tr = trackPtr;
+            const auto screenArea = anchor ? anchor->getScreenBounds() : Rectangle<int>();
+            if (tr) self->showCatchMidiMenu(*tr, screenArea);
         });
+}
+
+void Mixer::showCatchMidiMenu(te::AudioTrack& track, Rectangle<int> anchorScreenArea) {
+    if (!s.edit) return;
+    PopupMenu menu;
+    menu.addSectionHeader("Catch MIDI on " + track.getName());
+    auto midiDevs = s.midiInputDevices();
+    const bool catching = s.isCatchingMidi(track);
+    const String curName = s.catchMidiDeviceName(track);
+    StringArray devIds;
+    for (int i = 0; i < midiDevs.size(); ++i) {
+        auto& dev = midiDevs[i]->getInputDevice();
+        devIds.add(dev.getDeviceID());
+        menu.addItem(i + 1, dev.getName(), true, catching && dev.getName() == curName);
+    }
+    if (midiDevs.isEmpty())
+        menu.addItem(-1, "No MIDI inputs detected", false);
+    menu.addSeparator();
+    menu.addItem(1000, "Off (stop catching MIDI)", catching, !catching);
+
+    auto editState = s.edit->state;
+    auto trackId = track.itemID;
+    auto opts = PopupMenu::Options();
+    if (!anchorScreenArea.isEmpty()) opts = opts.withTargetScreenArea(anchorScreenArea);
+    menu.showMenuAsync(opts, [safe = Component::SafePointer<Mixer>(this), editState, trackId, devIds](int id) {
+        if (!safe || !id || !safe->s.edit || safe->s.edit->state != editState) return;
+        auto* tr = dynamic_cast<te::AudioTrack*>(te::findTrackForID(*safe->s.edit, trackId));
+        if (!tr) return;
+        safe->s.edit->getUndoManager().beginNewTransaction("Catch MIDI device");
+        if (id == 1000) safe->s.setCatchMidi(*tr, false);
+        else if (isPositiveAndBelow(id - 1, devIds.size())) safe->s.setCatchMidi(*tr, true, devIds[id - 1]);
+        if (safe->onChanged) safe->onChanged();
+        else safe->rebuild();
+    });
 }
 
 void Mixer::rebuild() {
@@ -287,7 +356,7 @@ void Mixer::rebuild() {
             ++masterFx;
     auto* master = leftStrips.add(new ChannelStrip(
         nullptr, s.edit->getMasterVolumePlugin(), nullptr,
-        Palette::accent, "MASTER", "Main Out", masterFx, s.masterSelected, {},
+        Palette::accent, "MASTER", "Main Out", masterFx, s.masterSelected, false, {}, {},
         [this] {
             auto* self = this;
             self->s.masterSelected = true;

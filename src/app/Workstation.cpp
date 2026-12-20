@@ -16,6 +16,64 @@ namespace minidaw {
 
 using namespace juce;
 
+Workstation::MidiActivityIndicator::MidiActivityIndicator(Session& s) : session(s) {
+    setMouseCursor(MouseCursor::PointingHandCursor);
+    setTooltip("MIDI input activity. Click to toggle Catch MIDI on selected channel; right-click for Audio / MIDI devices.");
+}
+
+void Workstation::MidiActivityIndicator::pulse() {
+    auto snap = session.midiActivity();
+    glow = 1.0f;
+    lastEventMs = snap.lastEventMs != 0 ? snap.lastEventMs : Time::getMillisecondCounter();
+    labelText = snap.summary();
+    repaint();
+    if (!isTimerRunning()) startTimer(33);
+}
+
+void Workstation::MidiActivityIndicator::paint(Graphics& g) {
+    auto r = getLocalBounds().toFloat().reduced(0.5f);
+    g.setColour(Palette::recessed);
+    g.fillRoundedRectangle(r, 4.0f);
+    g.setColour(glow > 0.05f ? Palette::accent.withAlpha(0.35f + 0.55f * glow) : Palette::border);
+    g.drawRoundedRectangle(r, 4.0f, 1.0f);
+
+    const float cy = r.getCentreY();
+    const float lx = r.getX() + 11.0f;
+    if (glow > 0.05f) {
+        g.setColour(Palette::accent.withAlpha(0.28f * glow));
+        g.fillEllipse(lx - 7.0f, cy - 7.0f, 14.0f, 14.0f);
+    }
+    g.setColour(glow > 0.02f
+        ? Palette::recessed.brighter(0.2f).interpolatedWith(Palette::accent.brighter(0.25f), glow)
+        : Palette::ink.withAlpha(0.22f));
+    g.fillEllipse(lx - 3.8f, cy - 3.8f, 7.6f, 7.6f);
+
+    g.setColour(glow > 0.05f ? Palette::ink : Palette::ink.withAlpha(0.58f));
+    g.setFont(FontOptions(10.5f, glow > 0.2f ? Font::bold : Font::plain));
+    g.drawText(labelText, (int)r.getX() + 21, (int)r.getY(), (int)r.getWidth() - 25, (int)r.getHeight(),
+               Justification::centredLeft, true);
+}
+
+void Workstation::MidiActivityIndicator::mouseUp(const MouseEvent& e) {
+    if (!getLocalBounds().contains(e.getPosition())) return;
+    if (e.mods.isPopupMenu()) {
+        if (onRightClick) onRightClick();
+    } else if (onLeftClick) {
+        onLeftClick();
+    }
+}
+
+void Workstation::MidiActivityIndicator::timerCallback() {
+    const uint32_t elapsed = Time::getMillisecondCounter() - lastEventMs;
+    glow = jlimit(0.0f, 1.0f, 1.0f - (float)elapsed / 360.0f);
+    if (elapsed > 1400) {
+        glow = 0.0f;
+        labelText = "MIDI IN";
+        stopTimer();
+    }
+    repaint();
+}
+
 Workstation::Workstation(File initial) {
     setWantsKeyboardFocus(true);
     chooserFolder = File::getSpecialLocation(File::userDocumentsDirectory).getChildFile("MiniDAW Playlist Projects");
@@ -37,9 +95,19 @@ Workstation::Workstation(File initial) {
 
     for (auto* c : std::initializer_list<Component*>{
             &play, &stop, &record, &rewind, &undoBtn, &redoBtn, &settingsBtn, &linkBtn,
-            &timeSigBtn, &keySigBtn, &loop, &click, &economy, &midiLearnBtn, &title, &clock, &bpm, &bpmLabel,
+            &timeSigBtn, &keySigBtn, &loop, &click, &economy, &midiLearnBtn, &title, &midiActivity, &clock, &bpm, &bpmLabel,
             &arrangementButton, &mixerButton, &pianoButton, &rackButton, &patternButton, &browserBtn, &inspectorBtn, &arrangement })
         addAndMakeVisible(c);
+
+    s.onMidiActivity = [this] { midiActivity.pulse(); };
+    midiActivity.onLeftClick = [this] {
+        if (auto* t = s.track()) {
+            transaction("Toggle Catch MIDI");
+            s.toggleCatchMidi(*t);
+            syncInspector();
+        }
+    };
+    midiActivity.onRightClick = [this] { audioSettings(); };
 
     for (auto* c : std::initializer_list<Component*>{
             &timeline, &browser, &tools, &addTrackMenu, &clipTools, &gridBtn, &snap, &stretch, &status, &inspector })
@@ -75,6 +143,7 @@ Workstation::Workstation(File initial) {
 }
 
 Workstation::~Workstation() {
+    s.onMidiActivity = nullptr;
     if (niController) niController->stopController();
     niController.reset();
     stopTimer();
@@ -525,8 +594,9 @@ void Workstation::paintOverChildren(Graphics& g) {
 
 void Workstation::resized() {
     for (int i = 0; i < menus.size(); ++i) menus[i]->setBounds(100 + i * 54, 2, 50, 24);
-    title.setBounds(488, 2, jmax(100, getWidth() - 500), 24);
+    title.setBounds(488, 2, jmax(100, getWidth() - 624), 24);
     title.setJustificationType(Justification::centredRight);
+    midiActivity.setBounds(getWidth() - 128, 3, 118, 22);
 
     undoBtn.setBounds(18, 43, 26, 28);
     redoBtn.setBounds(46, 43, 26, 28);
@@ -2224,13 +2294,77 @@ void Workstation::initNiController() {
             safeThis->syncInspector();
         }
     };
-    cbs.onFocusPlaylist = [safeThis] { if (safeThis) safeThis->showArrangement(); };
+    cbs.onFocusPlaylist = [safeThis] {
+        if (!safeThis) return;
+        safeThis->showArrangement(true);
+        if (auto* top = safeThis->getTopLevelComponent()) top->toFront(true);
+    };
+    cbs.onOpenPattern = [safeThis] {
+        if (!safeThis) return;
+        if (dynamic_cast<te::MidiClip*>(safeThis->s.selectedClip.get()) != nullptr)
+            safeThis->openPiano();
+        else
+            safeThis->openChannelRack();
+    };
     cbs.onOpenStep = [safeThis] { if (safeThis) safeThis->openChannelRack(); };
     cbs.onOpenPiano = [safeThis] { if (safeThis) safeThis->openPiano(); };
+    cbs.onCloseSecondaryWindows = [safeThis] {
+        if (!safeThis) return;
+        if (safeThis->windowManager.isBrowserFloating()) safeThis->floatBrowser(false);
+        if (safeThis->windowManager.isInspectorFloating()) safeThis->floatInspector(false);
+        safeThis->windowManager.closeAll();
+        safeThis->showArrangement(true);
+        if (auto* top = safeThis->getTopLevelComponent()) top->toFront(true);
+        safeThis->refresh();
+    };
+    cbs.onAdjustBpm = [safeThis](double deltaBpm) {
+        if (!safeThis || !safeThis->s.edit) return;
+        const double oldBpm = safeThis->s.edit->tempoSequence.getTempo(0)->getBpm();
+        const double newBpm = jlimit(30.0, 300.0, std::round((oldBpm + deltaBpm) * 2.0) * 0.5);
+        if (std::abs(newBpm - oldBpm) < 0.01) return;
+        safeThis->s.setBpm(newBpm);
+        if (oldBpm > 0.0 && newBpm > 0.0) {
+            const double ratio = newBpm / oldBpm;
+            safeThis->timeline.pixelsPerSecond = jlimit(4.0, 400.0, safeThis->timeline.pixelsPerSecond * ratio);
+            safeThis->timeline.offset = jmax(0.0, safeThis->timeline.offset / ratio);
+        }
+        if (safeThis->s.playlist) safeThis->s.playlist->compileAutomation();
+        safeThis->s.message = "Tempo: " + String(newBpm, 1) + " BPM";
+        safeThis->refresh();
+    };
     cbs.onToggleBrowser = [safeThis] { if (safeThis) safeThis->setBrowserVisible(!safeThis->browserVisible); };
+    cbs.onToggleBrowserMode = [safeThis] {
+        if (!safeThis) return;
+        safeThis->niBrowserMode = !safeThis->niBrowserMode;
+        if (safeThis->niBrowserMode && safeThis->browser.currentSelectedRow() < 0 && safeThis->browser.totalRows() > 0)
+            safeThis->browser.selectRowByIndex(0);
+        safeThis->pushControllerSnapshot();
+    };
+    cbs.onBrowserScroll = [safeThis](int delta) {
+        if (!safeThis) return;
+        const int cur = safeThis->browser.currentSelectedRow();
+        safeThis->browser.selectRowByIndex((cur < 0 ? 0 : cur) + delta);
+        safeThis->pushControllerSnapshot();
+    };
+    cbs.onBrowserActivate = [safeThis] {
+        if (!safeThis) return;
+        safeThis->browser.activateSelectedRow();
+        safeThis->refresh();
+    };
+    cbs.onBrowserAudition = [safeThis] {
+        if (!safeThis) return;
+        safeThis->browser.auditionSelectedRow();
+        safeThis->pushControllerSnapshot();
+    };
+    cbs.onBrowserSetTab = [safeThis](int tab) {
+        if (!safeThis) return;
+        safeThis->browser.setActiveTab(tab);
+        safeThis->pushControllerSnapshot();
+    };
     cbs.onShowMixerWindow = [safeThis] { if (safeThis) safeThis->showMixer(); };
     cbs.onSetMixerMode = [safeThis](bool mixerMode) {
         if (!safeThis) return;
+        safeThis->niBrowserMode = false;
         safeThis->niMixerMode = mixerMode;
         safeThis->pushControllerSnapshot();
     };
@@ -2300,6 +2434,47 @@ void Workstation::initNiController() {
             safeThis->pushControllerSnapshot();
         }
     };
+    cbs.onEncoderAbsolute = [safeThis](int encIdx, float absNorm) {
+        if (!safeThis || !safeThis->s.edit || encIdx < 0 || encIdx >= 8) return;
+        const float norm = jlimit(0.0f, 1.0f, absNorm);
+        if (safeThis->niMixerMode) {
+            auto tracks = te::getAudioTracks(*safeThis->s.edit);
+            if (isPositiveAndBelow(encIdx, tracks.size())) {
+                if (auto* vol = tracks[encIdx]->getVolumePlugin()) {
+                    vol->setVolumeDb(-60.0f + norm * 72.0f);
+                    safeThis->refresh();
+                }
+            }
+            return;
+        }
+        Array<te::Plugin*> fx;
+        if (safeThis->s.masterSelected) {
+            for (auto* p : safeThis->s.edit->getMasterPluginList().getPlugins())
+                if (p != safeThis->s.edit->getMasterVolumePlugin().get() && p->getPluginType() != "minidawSpectrumTap")
+                    fx.add(p);
+        } else if (auto* t = safeThis->s.track()) {
+            for (auto* p : t->pluginList.getPlugins())
+                if (p != t->getVolumePlugin() && p != t->getLevelMeterPlugin() && p->getPluginType() != "minidawSpectrumTap")
+                    fx.add(p);
+        }
+        if (fx.isEmpty()) {
+            if (auto* t = safeThis->s.track()) {
+                if (auto* vol = t->getVolumePlugin()) {
+                    if (encIdx == 0 && vol->volParam) vol->volParam->setNormalisedParameter(norm, sendNotification);
+                    else if (encIdx == 1 && vol->panParam) vol->panParam->setNormalisedParameter(norm, sendNotification);
+                    safeThis->refresh();
+                }
+            }
+            return;
+        }
+        const int pIdx = jlimit(0, fx.size() - 1, safeThis->niPluginIdx);
+        auto params = fx[pIdx]->getAutomatableParameters();
+        const int idx = safeThis->niParamPage * 8 + encIdx;
+        if (isPositiveAndBelow(idx, params.size())) {
+            params[idx]->setNormalisedParameter(norm, sendNotification);
+            safeThis->pushControllerSnapshot();
+        }
+    };
 
     niController = std::make_unique<KompleteKontrolS49>(std::move(cbs));
     niController->startController();
@@ -2326,6 +2501,20 @@ void Workstation::pushControllerSnapshot() {
     snap.positionText = String(bb.bars + 1) + ":" + String(bb.getWholeBeats() + 1) + "." + String((int)(bb.getFractionalBeats().inBeats() * 10.0));
     snap.meterDb = jmax(masterL, masterR);
     snap.mixerMode = niMixerMode;
+    snap.browserMode = niBrowserMode;
+    if (niBrowserMode) {
+        snap.browserTab = browser.currentTab();
+        snap.browserTotalRows = browser.totalRows();
+        snap.browserSelectedRow = jmax(0, browser.currentSelectedRow());
+        int startIdx = 0;
+        auto win = browser.rowsWindow(snap.browserSelectedRow, 8, startIdx);
+        snap.browserStartRow = startIdx;
+        for (int i = 0; i < (int)win.size() && i < 8; ++i) {
+            snap.browserRows[(size_t)i] = { win[(size_t)i].label, win[(size_t)i].sub,
+                                            win[(size_t)i].isGroup, win[(size_t)i].expanded,
+                                            win[(size_t)i].indent, true };
+        }
+    }
 
     auto tracks = te::getAudioTracks(*s.edit);
     snap.trackCount = tracks.size();

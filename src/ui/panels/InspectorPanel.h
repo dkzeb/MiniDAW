@@ -152,6 +152,15 @@ private:
     juce::Label panLabel { {}, "PAN" };
     juce::Slider gain { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
     juce::Slider pan { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
+    struct CatchMidiButton : juce::ToggleButton {
+        std::function<void()> onRightClick;
+        CatchMidiButton() : ToggleButton("Catch MIDI") {}
+        void mouseDown(const juce::MouseEvent& e) override {
+            if (e.mods.isPopupMenu() && onRightClick) { onRightClick(); return; }
+            ToggleButton::mouseDown(e);
+        }
+    };
+    CatchMidiButton catchMidi;
     juce::ToggleButton arm { "Arm" }, monitor { "Mon" }, mute { "Mute" }, solo { "Solo" };
     juce::Label mixerRouteLabel { {}, "MIXER" };
     juce::ComboBox inputs, sourceSelector, mixerRouteBox;

@@ -27,7 +27,7 @@ Tryk **F5** (eller **View → Focus Playlist**) for at fokusere playlisten. **F7
 4. Aktivér **Monitor** hvis du ønsker softwaremonitoring. Audio-monitoring er deaktiveret som udgangspunkt.
 5. Tryk **Record** eller R. Højreklik **Record** (eller brug **Options → Recording**) for **Count-in** (`Off` / `1 Bar` / `2 Bars`) og **Punch In/Out on Loop Region**. Stop bevarer optagelsen som clips. Ved loop-optagelse af audio kan takes vælges eller pakkes ud til sub-tracks via **Takes / Unpack** i Inspectoren. Gem projektet.
 
-MIDI-input skal rutes til et instrument-spor for at være hørbart. Et eksternt MIDI-output kan vælges med **sporets … → Output routing**. MIDI optages som noter/events; audio streames til filer.
+MIDI-input skal rutes til et instrument-spor for at være hørbart. Slå **Catch MIDI** til på kanalen i Inspector, Mixer (`MIDI`-knappen) eller Source Rack for straks at fange live MIDI (som standard fra **All MIDI Ins**, f.eks. et tilsluttet USB MIDI-keyboard som Komplete Kontrol S49) — højreklik på knappen for at vælge en specifik MIDI-port. Flere kanaler kan have **Catch MIDI** aktivt samtidig til layering. Et eksternt MIDI-output kan vælges med **sporets … → Output routing**. MIDI optages som noter/events; audio streames til filer.
 
 ## Arrangement og MIDI
 

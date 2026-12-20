@@ -39,6 +39,21 @@ struct NiControllerSnapshot {
     float meterDb = -100.0f;
 
     bool mixerMode = false;
+    bool browserMode = false;
+    int browserTab = 0; // 0 Plugins, 1 Files, 2 Sounds
+    int browserSelectedRow = 0;
+    int browserStartRow = 0;
+    int browserTotalRows = 0;
+    struct BrowserSlot {
+        juce::String label;
+        juce::String sub;
+        bool isGroup = false;
+        bool expanded = false;
+        int indent = 0;
+        bool valid = false;
+    };
+    std::array<BrowserSlot, 8> browserRows {};
+
     juce::String pluginName;
     int pluginIndex = 0;
     int pluginCount = 0;
@@ -82,15 +97,24 @@ struct NiControllerCallbacks {
     std::function<void()> onToggleMute;
     std::function<void()> onToggleSolo;
     std::function<void()> onFocusPlaylist;
+    std::function<void()> onOpenPattern;
     std::function<void()> onOpenStep;
     std::function<void()> onOpenPiano;
+    std::function<void()> onCloseSecondaryWindows;
+    std::function<void(double deltaBpm)> onAdjustBpm;
     std::function<void()> onToggleBrowser;
+    std::function<void()> onToggleBrowserMode;
+    std::function<void(int delta)> onBrowserScroll;
+    std::function<void()> onBrowserActivate;
+    std::function<void()> onBrowserAudition;
+    std::function<void(int tab)> onBrowserSetTab;
     std::function<void()> onShowMixerWindow;
     std::function<void(bool mixerMode)> onSetMixerMode;
     std::function<void(int delta)> onStepTrack;
     std::function<void(int delta)> onStepPlugin;
     std::function<void(int delta)> onStepPage;
     std::function<void(int encoderIndex, float deltaNorm)> onEncoderDelta;
+    std::function<void(int encoderIndex, float absNorm)> onEncoderAbsolute;
 };
 
 class KompleteKontrolS49 : private juce::Thread {
@@ -132,6 +156,8 @@ private:
     bool hasLastHidReport = false;
     std::array<uint16_t, 8> lastEncoderRaw {};
     bool encodersInitialised = false;
+    std::array<uint8_t, 8> lastKnobAa {};
+    bool knobsAaInitialised = false;
     uint8_t lastWheel4D = 0;
     bool wheel4DInitialised = false;
     std::atomic<uint8_t> touchedKnobsMask { 0 };
